@@ -117,6 +117,20 @@ def test_location_is_never_read(export):
         export._read("keyframes/location/1000000.json")
 
 
+def test_anchor_poses_take_the_last_correction(tmp_path):
+    """ARKit moves a keyframe's anchor after capture; the last update wins, unknown times are ignored."""
+    src = write_export(tmp_path / "anchors.zip")
+    row = lambda t, x: {"uuid": "u", "keyframeTimestamp": t, "transform": list(_pose(x).T.ravel())}
+    with zipfile.ZipFile(src, "a") as z:
+        z.writestr("keyframes/anchor_updates/1500000.json", json.dumps([row(1.0000005, 0.3), row(9.0, 7.0)]))
+        z.writestr("keyframes/anchor_updates/2500000.json", json.dumps([row(1.0, 0.4)]))
+    with pr.PolycamExport(src) as ex:
+        poses = ex.anchor_poses()
+        assert list(poses) == ["1000000"] and np.allclose(poses["1000000"][:3, 3], [0.4, 0, 0])
+    with pr.PolycamExport(write_export(tmp_path / "none.zip")) as ex:
+        assert ex.anchor_poses() == {}
+
+
 def test_streams_and_sidecar_transforms(export):
     track = export.arkit_track()
     assert [t for t, _, _ in track] == [1.0, 2.0] and np.allclose(track[0][1][:3, 3], [0.5, 0, 0])

@@ -333,6 +333,25 @@ class PolycamExport:
                 for r in self._stream("arkit_motion")]
         return sorted(rows, key=lambda r: r[0])
 
+    def anchor_poses(self):
+        """ARKit's later drift corrections: id -> 4x4 camera->world, the LAST anchor update of each keyframe.
+        cameras/<id>.json holds the pose at the moment of capture; ARKit keeps moving that keyframe's anchor as it
+        recognises places again. Only the keyframes that have an anchor are returned ({} for exports without
+        anchor_updates/, e.g. the 'Raw data' zip: use the 'Images' zip)."""
+        times = np.array([int(k) for k in self.all_ids], np.int64)       # ids are microseconds
+        order = np.argsort(times)
+        times, ids = times[order], [self.all_ids[i] for i in order]
+        out = {}
+        for r in self._stream("anchor_updates"):                          # files in time order: later wins
+            t = int(round(float(r["keyframeTimestamp"]) * 1e6))           # seconds -> id units
+            i = int(np.searchsorted(times, t))
+            for j in (i - 1, i):
+                if 0 <= j < len(times) and abs(int(times[j]) - t) <= 2:
+                    T = column_major(r["transform"])
+                    if np.isfinite(T).all() and abs(np.linalg.det(T[:3, :3]) - 1.0) < 1e-3:
+                        out[ids[j]] = T
+        return out
+
     def imu(self):
         """Device motion -> dict of arrays (time_s, user_acceleration, gravity, rotation_rate)."""
         rows = sorted(self._stream("motion"), key=lambda r: r["timestamp"])

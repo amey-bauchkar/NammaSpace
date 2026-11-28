@@ -11,6 +11,7 @@
 gsplat==1.5.3+pt24cu124
 numpy<2
 pillow
+scipy<1.16         # train_splat.py: nearest-neighbour start sizes for clouds over 300,000 points (large scans)
 plyfile
 tqdm
 packaging          # imported by gsplat's GPU backend loader

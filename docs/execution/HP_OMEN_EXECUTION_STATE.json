@@ -1,0 +1,64 @@
+{
+  "updated": "2026-11-28 23:00",
+  "branch": "hp-omen/gpu-fidelity",
+  "base_commit": "135db96",
+  "user_instruction": "finish end to end without waiting for input (local work only: no push, deploy or upload)",
+  "hardware": {
+    "laptop": "HP OMEN Gaming Laptop 16-am0xxx",
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU 8 GB (the task brief expected an RTX 5050)",
+    "driver": "616.64",
+    "cpu": "Intel Core Ultra 7 255H (16 cores)",
+    "ram_gb": 23.4,
+    "os": "Windows 11"
+  },
+  "runtime": {
+    "studio_python": "3.14.10 (numpy 2.5.4, scipy 1.17.1, opencv 5.0.0, open3d 0.20.0, cupy 14.2.0)",
+    "splat_env": "tools/splat-env: Python 3.10, torch 2.7.1+cu128, gsplat 1.5.3 compiled from source (MSVC 14.44, CUDA 12.8), scipy 1.15.3, torchvision 0.22.1, lpips 0.1.4",
+    "splat_env_old": "tools/splat-env-old: torch 2.4.1+cu124, no sm_120 support, unusable on this GPU",
+    "colmap": "4.2.1 CUDA; ALIKED/LightGlue ONNX needs CUDA 12.8 bin + torch cuDNN on PATH (runs/hp_omen/diag/colmap_env.sh); its Ceres has no CUDA",
+    "gpu_check": "runs/hp_omen/diag/gpu_train_check.py passed: forward, backward, Adam, DefaultStrategy(absgrad), MCMC"
+  },
+  "inputs": {
+    "folder": "private capture folder in the repository root (6 zips; contain GPS; excluded via .git/info/exclude; never commit or upload)",
+    "sha256": {
+      "images 1.zip": "b3d16c99e1cd18395d0161cb3bb9d11408ca327cf87e02f055d051cd84bba5e7",
+      "images 2.zip": "4e309aba252c6b6fe6698780ae0c406c6769eaa7144252331f4e2ec209f40b04",
+      "raw data 1.zip": "d66883276296da4c56d461cd1fadff4ecb08d5b0171c68380436af23d7fea03e",
+      "raw data 2.zip": "23e0a8951a15c2967df16431ebf5fc9d3a48870022e55a4b835071bb6e9c04c1",
+      "gltf1.zip": "5c70ae7dcdf546cd012bb68182efc40b8ef7e9cd1f4502178d83c83644b94f4b",
+      "gltf 2.zip": "e6e0b864d305ad631914fa0b2bfd6a2c8ca3a435ab648b765984c71d6625fce2"
+    },
+    "relationship": "two ARKit sessions of the same lab (1501 and 1599 keyframes). 'images N' is a superset of 'raw data N' (adds anchor_updates, motion, arkit_motion, location)",
+    "photos": "1024x768 (sensor stream 1920x1440), ISO median 2000",
+    "depth": "measured ARKit LiDAR 256x192 uint16 mm + confidence; no corrected_* folders"
+  },
+  "split": {
+    "file": "runs/hp_omen/splits.json",
+    "sha256": "c08dabcf64d1af27f56c1ae0b50de9b4fa6a5e8c7c882da9357142c6fe5fffb3",
+    "counts": {"train": 2860, "dev": 120, "final_test": 120},
+    "final_test_opened": false
+  },
+  "pose_results_lidar_within_5cm": {
+    "note": "fraction of projected LiDAR within 5 cm; [revisit, between passes]; runs/hp_omen/diag/validate_poses.py",
+    "stored_arkit": [0.749, 0.608],
+    "anchor_arkit": [0.783, 0.632],
+    "colmap_global_mapper": [0.329, 0.315],
+    "pose_graph_round2": [0.894, 0.895]
+  },
+  "matching": "2857/2860 training photos in one verified component; 69165 edges (>=15 inliers), 23584 cross-pass",
+  "verified_bugs": [
+    "ARKit final anchor corrections (anchor_updates/) were never read; fixed in polycam_raw.PolycamExport.anchor_poses (not yet wired into the Studio training route)",
+    "requirements-splat.txt lacked scipy although train_splat.py imports it for start clouds over 300k points (large scans); fixed",
+    "train_splat.py page-locked every photo (6.7 GB for this capture); now only below 4 GB",
+    "polycam_poses.refine reverts cameras moved more than max(5 cm, 4x median) (code reading; this route is not used for the new reconstruction)"
+  ],
+  "failed_experiments": [
+    "COLMAP global_mapper on the verified graph: LiDAR agreement 33% (worse than ARKit); repeated lab furniture produces look-alike matches"
+  ],
+  "milestones_done": ["inventory", "GPU runtime", "split frozen", "pass alignment", "anchor reader", "matching", "pose graph with LiDAR loop closure (src/namma/capture/loop_closure.py, tests/test_loop_closure.py)"],
+  "milestones_pending": ["bundle adjustment check", "training experiments", "full-room training", "export, viewer, package", "final-test evaluation", "report"],
+  "active_processes": ["runs/hp_omen/diag/run_ba.sh (CPU) -> runs/hp_omen/ba", "runs/hp_omen/diag/arms_poses.sh (GPU) -> runs/hp_omen/arms/e1_*"],
+  "best_poses_so_far": "runs/hp_omen/poses/posegraph2.json",
+  "next_actions": ["validate BA poses", "compare e1 arms", "region ablations (appearance, depth-edge mask, densification, opacity reg)", "full training", "package into a copy of projects/scan-1-20261125-cloud3441k-448fec with scripts/splat/replace_splat.py"],
+  "blockers": []
+}

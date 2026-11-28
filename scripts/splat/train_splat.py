@@ -248,6 +248,7 @@ def main(argv=None):
     cache_dir = Path(a.photo_cache) if a.photo_cache else Path(a.out).with_suffix(".photo_cache")
     # a big scan (1,500 photos at 1024 px = 3.5 GB) would leave a 6 GB card no room for the splats
     photos_on_cpu = full_res or len(imgs) * a.max_side ** 2 * 0.75 * 3 > 1.2e9
+    pin = dev == "cuda" and len(imgs) * a.max_side ** 2 * 0.75 * 3 <= 4e9   # page-locking more starves the system
     views = []
     for im in imgs:
         f = Path(a.images) / im["name"]
@@ -271,7 +272,7 @@ def main(argv=None):
         if a.depth_dir and (Path(a.depth_dir) / f"{Path(im['name']).stem}.npy").exists():
             dep = torch.from_numpy(np.load(Path(a.depth_dir) / f"{Path(im['name']).stem}.npy").astype(np.float32))
         img = torch.from_numpy(np.asarray(pic))
-        views.append({"img": (img.pin_memory() if dev == "cuda" else img) if photos_on_cpu else img.to(dev), "K": torch.from_numpy(K),
+        views.append({"img": (img.pin_memory() if pin else img) if photos_on_cpu else img.to(dev), "K": torch.from_numpy(K),
                       "viewmat": torch.from_numpy(V), "name": im["name"], "depth": dep, "full": full})
     if len(views) < 3:
         raise SystemExit("fewer than 3 photos with cameras")
