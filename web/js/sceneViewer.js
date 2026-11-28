@@ -291,7 +291,7 @@ async function main() {
   $('loading').hidden = true;
   state.phase = 'ready';
   $('hud-lod').hidden = false;
-  $('hud-lod').textContent = `LOD ${first.lod} · ${(state.triangles / 1e6).toFixed(2)} M tris`;
+  showLayer();
 
   // ---- render loop
   let last = performance.now(), fpsAcc = 0, fpsN = 0;
@@ -380,6 +380,12 @@ async function main() {
   if (params.has('selftest')) await runSelftest(ctx, startPose);
 }
 
+/** The HUD badge names what is on screen: the mesh is hidden while the photoreal splat is drawn. */
+function showLayer() {
+  $('hud-lod').textContent = state.splat?.shown ? `photoreal · ${(state.splat.splats / 1e6).toFixed(2)} M splats`
+    : `LOD ${state.lodShown} · ${(state.triangles / 1e6).toFixed(2)} M tris`;
+}
+
 /** Estimated surfaces: a separate, clearly labelled layer, already in the model frame (no to_model). */
 function setMeshHidden(app, hidden) {
   app.meshHidden = hidden;
@@ -440,12 +446,14 @@ async function loadSplat(ctx, requested = false) {
   state.timing.splat_load_ms = Math.round(performance.now() - loadStarted);
   btn.disabled = false;
   btn.textContent = startSplat ? 'Show mesh' : 'Show photoreal';
+  showLayer();
   btn.onclick = () => {
     const show = !state.splat.shown;
     mesh.visible = show;
     setMeshHidden(app, show);
     state.splat.shown = show;
     btn.textContent = show ? 'Show mesh' : 'Show photoreal';
+    showLayer();
   };
 }
 
@@ -563,7 +571,7 @@ async function upgrade(ctx, lod) {
       state.lodShown = lod.lod;
       state.timing.full_detail_ms = Math.round(performance.now() - T0);
       state.timing.full_detail_load_ms = Math.round(performance.now() - t);
-      $('hud-lod').textContent = `LOD ${lod.lod} · ${(state.triangles / 1e6).toFixed(2)} M tris`;
+      showLayer();
       $('detail-toggle').textContent = 'Full detail ✓';
     } catch (e) {
       state.errors.push({ kind: 'full_detail', message: e.message });
