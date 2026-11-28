@@ -798,3 +798,15 @@ Both parent inventories were checked for removed files. The outgoing tree
 does not change capture, fixture, project or Git LFS assets. Real final-test
 evaluation, on-device iOS validation and unavailable pretrained runtimes
 remain open.
+
+## HP Omen GPU reconstruction (2026-11-28/29, branch hp-omen/gpu-fidelity)
+
+Hardware: HP OMEN, RTX 5060 Laptop 8 GB. State and commands: docs/execution/HP_OMEN_EXECUTION_STATE.json.
+The gsplat environment was changed: tools/splat-env is now torch 2.7.1+cu128 with gsplat 1.5.3 built from source
+(the pinned cu124 build cannot run on this GPU; kept as tools/splat-env-old).
+
+Done: both lab passes solved in one frame (LiDAR agreement within 5 cm between passes 61% -> 89% with loop closure,
+bundle adjustment chosen on held-out renders); test-area experiments (18.4 dB / LPIPS 0.550 vs 15.6 / 0.695 with
+stored poses; longer training LPIPS 0.454). Final-test photos unopened. Targeted tests: 16 passed; full suite not rerun.
+
+Blocked: two fatal hardware errors (hard resets) during training. No full-room model yet.

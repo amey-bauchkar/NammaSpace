@@ -1,64 +1,199 @@
 {
-  "updated": "2026-11-28 23:00",
-  "branch": "hp-omen/gpu-fidelity",
-  "base_commit": "135db96",
-  "user_instruction": "finish end to end without waiting for input (local work only: no push, deploy or upload)",
-  "hardware": {
-    "laptop": "HP OMEN Gaming Laptop 16-am0xxx",
-    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU 8 GB (the task brief expected an RTX 5050)",
-    "driver": "616.64",
-    "cpu": "Intel Core Ultra 7 255H (16 cores)",
-    "ram_gb": 23.4,
-    "os": "Windows 11"
+ "updated": "2026-11-29 02:40",
+ "branch": "hp-omen/gpu-fidelity",
+ "base_commit": "135db96",
+ "user_instruction": "finish end to end without waiting for input (local work only: no push, deploy or upload)",
+ "hardware": {
+  "laptop": "HP OMEN Gaming Laptop 16-am0xxx",
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU 8 GB (the task brief expected an RTX 5050)",
+  "driver": "616.64",
+  "cpu": "Intel Core Ultra 7 255H (16 cores)",
+  "ram_gb": 23.4,
+  "os": "Windows 11"
+ },
+ "runtime": {
+  "studio_python": "3.14.10 (numpy 2.5.4, scipy 1.17.1, opencv 5.0.0, open3d 0.20.0, cupy 14.2.0)",
+  "splat_env": "tools/splat-env: Python 3.10, torch 2.7.1+cu128, gsplat 1.5.3 compiled from source (MSVC 14.44, CUDA 12.8), scipy 1.15.3, torchvision 0.22.1, lpips 0.1.4",
+  "splat_env_old": "tools/splat-env-old: torch 2.4.1+cu124, no sm_120 support, unusable on this GPU",
+  "colmap": "4.2.1 CUDA; ALIKED/LightGlue ONNX needs CUDA 12.8 bin + torch cuDNN on PATH (runs/hp_omen/diag/colmap_env.sh); its Ceres has no CUDA",
+  "gpu_check": "runs/hp_omen/diag/gpu_train_check.py passed: forward, backward, Adam, DefaultStrategy(absgrad), MCMC"
+ },
+ "inputs": {
+  "folder": "private capture folder in the repository root (6 zips; contain GPS; excluded via .git/info/exclude; never commit or upload)",
+  "sha256": {
+   "images 1.zip": "b3d16c99e1cd18395d0161cb3bb9d11408ca327cf87e02f055d051cd84bba5e7",
+   "images 2.zip": "4e309aba252c6b6fe6698780ae0c406c6769eaa7144252331f4e2ec209f40b04",
+   "raw data 1.zip": "d66883276296da4c56d461cd1fadff4ecb08d5b0171c68380436af23d7fea03e",
+   "raw data 2.zip": "23e0a8951a15c2967df16431ebf5fc9d3a48870022e55a4b835071bb6e9c04c1",
+   "gltf1.zip": "5c70ae7dcdf546cd012bb68182efc40b8ef7e9cd1f4502178d83c83644b94f4b",
+   "gltf 2.zip": "e6e0b864d305ad631914fa0b2bfd6a2c8ca3a435ab648b765984c71d6625fce2"
   },
-  "runtime": {
-    "studio_python": "3.14.10 (numpy 2.5.4, scipy 1.17.1, opencv 5.0.0, open3d 0.20.0, cupy 14.2.0)",
-    "splat_env": "tools/splat-env: Python 3.10, torch 2.7.1+cu128, gsplat 1.5.3 compiled from source (MSVC 14.44, CUDA 12.8), scipy 1.15.3, torchvision 0.22.1, lpips 0.1.4",
-    "splat_env_old": "tools/splat-env-old: torch 2.4.1+cu124, no sm_120 support, unusable on this GPU",
-    "colmap": "4.2.1 CUDA; ALIKED/LightGlue ONNX needs CUDA 12.8 bin + torch cuDNN on PATH (runs/hp_omen/diag/colmap_env.sh); its Ceres has no CUDA",
-    "gpu_check": "runs/hp_omen/diag/gpu_train_check.py passed: forward, backward, Adam, DefaultStrategy(absgrad), MCMC"
+  "relationship": "two ARKit sessions of the same lab (1501 and 1599 keyframes). 'images N' is a superset of 'raw data N' (adds anchor_updates, motion, arkit_motion, location)",
+  "photos": "1024x768 (sensor stream 1920x1440), ISO median 2000",
+  "depth": "measured ARKit LiDAR 256x192 uint16 mm + confidence; no corrected_* folders"
+ },
+ "split": {
+  "file": "runs/hp_omen/splits.json",
+  "sha256": "c08dabcf64d1af27f56c1ae0b50de9b4fa6a5e8c7c882da9357142c6fe5fffb3",
+  "counts": {
+   "train": 2860,
+   "dev": 120,
+   "final_test": 120
   },
-  "inputs": {
-    "folder": "private capture folder in the repository root (6 zips; contain GPS; excluded via .git/info/exclude; never commit or upload)",
-    "sha256": {
-      "images 1.zip": "b3d16c99e1cd18395d0161cb3bb9d11408ca327cf87e02f055d051cd84bba5e7",
-      "images 2.zip": "4e309aba252c6b6fe6698780ae0c406c6769eaa7144252331f4e2ec209f40b04",
-      "raw data 1.zip": "d66883276296da4c56d461cd1fadff4ecb08d5b0171c68380436af23d7fea03e",
-      "raw data 2.zip": "23e0a8951a15c2967df16431ebf5fc9d3a48870022e55a4b835071bb6e9c04c1",
-      "gltf1.zip": "5c70ae7dcdf546cd012bb68182efc40b8ef7e9cd1f4502178d83c83644b94f4b",
-      "gltf 2.zip": "e6e0b864d305ad631914fa0b2bfd6a2c8ca3a435ab648b765984c71d6625fce2"
-    },
-    "relationship": "two ARKit sessions of the same lab (1501 and 1599 keyframes). 'images N' is a superset of 'raw data N' (adds anchor_updates, motion, arkit_motion, location)",
-    "photos": "1024x768 (sensor stream 1920x1440), ISO median 2000",
-    "depth": "measured ARKit LiDAR 256x192 uint16 mm + confidence; no corrected_* folders"
-  },
-  "split": {
-    "file": "runs/hp_omen/splits.json",
-    "sha256": "c08dabcf64d1af27f56c1ae0b50de9b4fa6a5e8c7c882da9357142c6fe5fffb3",
-    "counts": {"train": 2860, "dev": 120, "final_test": 120},
-    "final_test_opened": false
-  },
-  "pose_results_lidar_within_5cm": {
-    "note": "fraction of projected LiDAR within 5 cm; [revisit, between passes]; runs/hp_omen/diag/validate_poses.py",
-    "stored_arkit": [0.749, 0.608],
-    "anchor_arkit": [0.783, 0.632],
-    "colmap_global_mapper": [0.329, 0.315],
-    "pose_graph_round2": [0.894, 0.895]
-  },
-  "matching": "2857/2860 training photos in one verified component; 69165 edges (>=15 inliers), 23584 cross-pass",
-  "verified_bugs": [
-    "ARKit final anchor corrections (anchor_updates/) were never read; fixed in polycam_raw.PolycamExport.anchor_poses (not yet wired into the Studio training route)",
-    "requirements-splat.txt lacked scipy although train_splat.py imports it for start clouds over 300k points (large scans); fixed",
-    "train_splat.py page-locked every photo (6.7 GB for this capture); now only below 4 GB",
-    "polycam_poses.refine reverts cameras moved more than max(5 cm, 4x median) (code reading; this route is not used for the new reconstruction)"
+  "final_test_opened": false
+ },
+ "pose_results_lidar_within_5cm": {
+  "note": "fraction of projected LiDAR within 5 cm; [revisit, between passes]; runs/hp_omen/diag/validate_poses.py",
+  "stored_arkit": [
+   0.749,
+   0.608
   ],
-  "failed_experiments": [
-    "COLMAP global_mapper on the verified graph: LiDAR agreement 33% (worse than ARKit); repeated lab furniture produces look-alike matches"
+  "anchor_arkit": [
+   0.783,
+   0.632
   ],
-  "milestones_done": ["inventory", "GPU runtime", "split frozen", "pass alignment", "anchor reader", "matching", "pose graph with LiDAR loop closure (src/namma/capture/loop_closure.py, tests/test_loop_closure.py)"],
-  "milestones_pending": ["bundle adjustment check", "training experiments", "full-room training", "export, viewer, package", "final-test evaluation", "report"],
-  "active_processes": ["runs/hp_omen/diag/run_ba.sh (CPU) -> runs/hp_omen/ba", "runs/hp_omen/diag/arms_poses.sh (GPU) -> runs/hp_omen/arms/e1_*"],
-  "best_poses_so_far": "runs/hp_omen/poses/posegraph2.json",
-  "next_actions": ["validate BA poses", "compare e1 arms", "region ablations (appearance, depth-edge mask, densification, opacity reg)", "full training", "package into a copy of projects/scan-1-20261125-cloud3441k-448fec with scripts/splat/replace_splat.py"],
-  "blockers": []
+  "colmap_global_mapper": [
+   0.329,
+   0.315
+  ],
+  "pose_graph_round2": [
+   0.894,
+   0.895
+  ]
+ },
+ "matching": "2857/2860 training photos in one verified component; 69165 edges (>=15 inliers), 23584 cross-pass",
+ "verified_bugs": [
+  "ARKit final anchor corrections (anchor_updates/) were never read; fixed in polycam_raw.PolycamExport.anchor_poses (not yet wired into the Studio training route)",
+  "requirements-splat.txt lacked scipy although train_splat.py imports it for start clouds over 300k points (large scans); fixed",
+  "train_splat.py page-locked every photo (6.7 GB for this capture); now only below 4 GB",
+  "polycam_poses.refine reverts cameras moved more than max(5 cm, 4x median) (code reading; this route is not used for the new reconstruction)"
+ ],
+ "failed_experiments": [
+  "COLMAP global_mapper on the verified graph: LiDAR agreement 33% (worse than ARKit); repeated lab furniture produces look-alike matches"
+ ],
+ "milestones_done": [
+  "inventory",
+  "GPU runtime",
+  "split frozen",
+  "pass alignment",
+  "anchor reader",
+  "matching",
+  "pose graph with LiDAR loop closure (src/namma/capture/loop_closure.py, tests/test_loop_closure.py)",
+  "bundle adjustment (best poses: runs/hp_omen/poses/ba2_aligned.json)",
+  "training experiments",
+  "trainer checkpoint/resume (kill test passed)",
+  "faster SSIM (bit-identical)"
+ ],
+ "milestones_pending": [
+  "combined-settings check",
+  "full-room training",
+  "export, viewer, package",
+  "final-test evaluation",
+  "report"
+ ],
+ "active_processes": [],
+ "best_poses_so_far": "runs/hp_omen/poses/ba2_aligned.json",
+ "next_actions": [
+  "WAITING for the user: hardware diagnostics first, or a lighter training profile (<= 4.5 GB GPU memory)",
+  "checkpoint of the interrupted test run: runs/hp_omen/arms/c2_combo8k/room.ckpt (step 1000)"
+ ],
+ "blockers": [
+  "two fatal hardware errors under training load on this laptop"
+ ],
+ "experiments_test_area_28_dev_views": {
+  "e1_anchor": {
+   "psnr": 15.8178,
+   "psnr_pose": 17.6651,
+   "lpips": 0.6886,
+   "lpips_pose": 0.6673,
+   "sharpness": 0.4156,
+   "splats": 1574434,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --appearance --depth-weight 1.0 --reset-every 1000000 --cap 2500000 --eval-pose-steps 0 | train=runs/hp_omen/region/anchor eval=runs/hp_omen/region/anchor_dev iters=8000"
+  },
+  "e1_ba": {
+   "psnr": 18.4042,
+   "psnr_pose": 20.073,
+   "lpips": 0.5496,
+   "lpips_pose": 0.5366,
+   "sharpness": 0.5097,
+   "splats": 1613487,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --appearance --depth-weight 1.0 --reset-every 1000000 --cap 2500000 --eval-pose-steps 0 | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e1_pg": {
+   "psnr": 17.8579,
+   "psnr_pose": 19.6821,
+   "lpips": 0.6004,
+   "lpips_pose": 0.5834,
+   "sharpness": 0.4564,
+   "splats": 1584235,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --appearance --depth-weight 1.0 --reset-every 1000000 --cap 2500000 --eval-pose-steps 0 | train=runs/hp_omen/region/pg eval=runs/hp_omen/region/pg_dev iters=8000"
+  },
+  "e1_stored": {
+   "psnr": 15.5802,
+   "psnr_pose": 17.3584,
+   "lpips": 0.6948,
+   "lpips_pose": 0.6774,
+   "sharpness": 0.4053,
+   "splats": 1570885,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --appearance --depth-weight 1.0 --reset-every 1000000 --cap 2500000 --eval-pose-steps 0 | train=runs/hp_omen/region/stored eval=runs/hp_omen/region/stored_dev iters=8000"
+  },
+  "e2_grow1e4": {
+   "psnr": 18.2829,
+   "psnr_pose": 19.9995,
+   "lpips": 0.5422,
+   "lpips_pose": 0.5277,
+   "sharpness": 0.5225,
+   "splats": 1931976,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --appearance --grow-grad2d 0.0001 | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e3_absgrad": {
+   "psnr": 18.2575,
+   "psnr_pose": 19.9851,
+   "lpips": 0.5393,
+   "lpips_pose": 0.5247,
+   "sharpness": 0.5278,
+   "splats": 1891258,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --appearance --absgrad --grow-grad2d 0.0004 | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e4_seed7mm": {
+   "psnr": 18.2771,
+   "psnr_pose": 19.9038,
+   "lpips": 0.5233,
+   "lpips_pose": 0.5096,
+   "sharpness": 0.5515,
+   "splats": 2894925,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --appearance | train=runs/hp_omen/region/ba_dense eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e5_edgemask": {
+   "psnr": 18.4019,
+   "psnr_pose": 20.0247,
+   "lpips": 0.5524,
+   "lpips_pose": 0.5393,
+   "sharpness": 0.5058,
+   "splats": 1607186,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --appearance --depth-edge-mask | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e6_bilateral": {
+   "psnr": 18.1072,
+   "psnr_pose": 19.7045,
+   "lpips": 0.5211,
+   "lpips_pose": 0.5074,
+   "sharpness": 0.53,
+   "splats": 1621560,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --bilateral-appearance | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=8000"
+  },
+  "e7_long20k": {
+   "psnr": 18.1933,
+   "psnr_pose": 20.77,
+   "lpips": 0.454,
+   "lpips_pose": 0.4316,
+   "sharpness": 0.6141,
+   "splats": 1863053,
+   "args": "--strategy default --opacity-reg 0 --scale-reg 0 --sparse-cams --pose-opt --depth-weight 1.0 --reset-every 1000000 --cap 3500000 --eval-pose-steps 0 --appearance | train=runs/hp_omen/region/ba eval=runs/hp_omen/region/ba_dev iters=20000"
+  }
+ },
+ "incidents": [
+  "2026-11-29 ~00:45: laptop hard reset during GPU training with concurrent CPU seed generation. Kernel-Power 41, BugcheckCode 0, no power button; WHEA-Logger 1 'fatal hardware error' with a firmware error record. Cause not determined. Mitigation: trainer checkpoint/resume; one heavy job at a time. Integrity after reset: git fsck ok, split hash unchanged, match database quick_check ok.",
+  "2026-11-29 ~02:29: second hard reset, during GPU training only (combined settings). Bugcheck 0x00020001 HYPERVISOR_ERROR, WHEA-Logger 1 fatal hardware error again, minidump written. GPU max 69 C / 83 W; GPU memory reached 7.7 of 8.0 GB. Both resets happened in the combined (bilateral + absgrad + 7 mm seeds) runs; runs at <= 4.5 GB had run for hours. Correlation only, cause not determined. Windows log also holds 11 earlier sleep/shutdown-transition resets since 2026-10-08."
+ ]
 }
