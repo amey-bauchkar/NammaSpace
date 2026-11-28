@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-29 02:55",
+ "updated": "2026-11-29 05:05",
  "branch": "hp-omen/gpu-fidelity",
  "base_commit": "135db96",
  "user_instruction": "user is away: proceed without asking (local work only: no push, deploy or upload)",
@@ -40,7 +40,7 @@
    "dev": 120,
    "final_test": 120
   },
-  "final_test_opened": false
+  "final_test_opened": true
  },
  "pose_results_lidar_within_5cm": {
   "note": "fraction of projected LiDAR within 5 cm; [revisit, between passes]; runs/hp_omen/diag/validate_poses.py",
@@ -83,26 +83,26 @@
   "training experiments",
   "trainer checkpoint/resume (kill test passed)",
   "faster SSIM (bit-identical)",
-  "test-area splat packaged (projects/lab-omen-testarea-20261129-448fec) and opened in the viewer"
- ],
- "milestones_pending": [
-  "combined-settings check",
-  "full-room training",
-  "export, viewer, package",
+  "test-area splat packaged (projects/lab-omen-testarea-20261129-448fec) and opened in the viewer",
+  "full-room training (model_b)",
+  "packaged and opened in the viewer",
   "final-test evaluation",
+  "trainer tests with PyTorch: 12 passed, 1 not runnable",
   "report"
  ],
+ "milestones_pending": [
+  "end-to-end run of reconstruct_multipass.py (running)",
+  "hardware diagnostics (user)"
+ ],
  "active_processes": [
-  "python runs/hp_omen/diag/guarded_train.py -> runs/hp_omen/full/model_a (train.log, telemetry.csv)"
+  "scripts/splat/reconstruct_multipass.py end-to-end check -> runs/hp_omen/e2e"
  ],
  "best_poses_so_far": "runs/hp_omen/poses/ba2_aligned.json",
  "next_actions": [
-  "if the machine resets: run `python runs/hp_omen/diag/guarded_train.py` again, it resumes from room.ckpt",
-  "score on runs/hp_omen/full/dev, package with scripts/splat/replace_splat.py, check viewer",
-  "run runs/hp_omen/diag/final_eval.py once, then report"
+  "record the end-to-end result"
  ],
  "blockers": [
-  "two fatal hardware errors under training load on this laptop"
+  "laptop hardware untested after two fatal hardware errors"
  ],
  "experiments_test_area_28_dev_views": {
   "e1_anchor": {
@@ -204,5 +204,35 @@
   "python": "565 passed, 20 skipped (241 s)",
   "web": "44 passed, 8 skipped (no dist build)",
   "trainer_kill_and_resume": "passed on GPU"
+ },
+ "best_validated_reconstruction": {
+  "ply": "runs/hp_omen/full/model_b/room.ply",
+  "sha256": "5eddadd77a0dd42c3b4a459e016d63052a7e3228ea1b27639c3dca3b9c2e2d6c",
+  "project": "projects/lab-omen-full-20261129-448fec",
+  "splats": 2558824,
+  "spz_splats": 2040494
+ },
+ "final_test": {
+  "opened": true,
+  "once": true,
+  "protocol": "runs/hp_omen/final/protocol.json",
+  "candidate_120_views": {
+   "psnr_cf": 20.94,
+   "lpips_cf": 0.471,
+   "psnr_pose": 21.98,
+   "lpips_pose": 0.463
+  },
+  "candidate_pass1_60": {
+   "psnr_cf": 21.11,
+   "lpips_cf": 0.457,
+   "psnr_pose": 22.31,
+   "lpips_pose": 0.447
+  },
+  "old_joined_pass1_60_trained_on_them": {
+   "psnr_cf": 19.19,
+   "lpips_cf": 0.51,
+   "psnr_pose": 23.81,
+   "lpips_pose": 0.433
+  }
  }
 }

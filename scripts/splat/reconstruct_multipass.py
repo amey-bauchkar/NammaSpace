@@ -37,11 +37,13 @@ def main(argv=None):
     ap.add_argument("zips", nargs="+", type=Path)
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--exclude", type=Path, help="photo names (s<pass>/<id>.jpg) never used for matching or training")
-    ap.add_argument("--voxel", type=float, default=0.012)
-    ap.add_argument("--max-points", type=int, default=3_000_000)
-    ap.add_argument("--train", action="store_true")
-    ap.add_argument("--iters", type=int, default=60_000)
-    ap.add_argument("--cap", type=int, default=4_000_000, help="maximum splats (about 4 M fits an 8 GB card)")
+    ap.add_argument("--voxel", type=float, default=0.01)
+    ap.add_argument("--max-points", type=int, default=2_400_000)
+    ap.add_argument("--train", action="store_true", help="train the splat; run the same command again after an "
+                    "interruption and it resumes from its last checkpoint")
+    ap.add_argument("--iters", type=int, default=80_000)
+    ap.add_argument("--cap", type=int, default=3_200_000, help="maximum splats (this recipe peaked at 6.4 GB of an "
+                    "8 GB card on the 170 m2 lab)")
     ap.add_argument("--train-args", default="", help="extra train_splat.py arguments, space separated")
     a = ap.parse_args(argv)
     work = a.work
@@ -80,7 +82,8 @@ def main(argv=None):
                str(inputs / "images"), "--depth-dir", str(inputs / "depth"), "--out", str(work / "room.ply"),
                "--iters", str(a.iters), "--cap", str(a.cap), "--max-side", "1024", "--strategy", "default",
                "--opacity-reg", "0", "--scale-reg", "0", "--sparse-cams", "--pose-opt", "--appearance",
-               "--depth-weight", "1.0", "--reset-every", str(10**6), "--eval-pose-steps", "0", *a.train_args.split()]
+               "--depth-weight", "1.0", "--reset-every", str(10**6), "--eval-pose-steps", "0", "--sh-degree", "1",
+               "--checkpoint-every", "4000", *a.train_args.split()]
         log(" ".join(cmd))
         subprocess.run(cmd, check=True)
 

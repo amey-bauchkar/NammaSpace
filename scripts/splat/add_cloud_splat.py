@@ -57,7 +57,7 @@ def main(argv=None):
     write_json(tex / "splat.json", {
         "file": "splat.spz", "T_mesh_from_splat": T.tolist(), "splats": spz["splats_out"], "compression": spz,
         "fit": fit, "created_at": timefmt.now_iso(), "poses": "Polycam LiDAR scan, arkit poses",
-        "method": f"3D Gaussian splat (gsplat, MCMC, {train['iters']} steps) trained on a cloud GPU", "training": train})
+        "method": f"3D Gaussian splat (gsplat, {train['iters']} steps) trained on a cloud GPU", "training": train})
     ctx = RunContext(dst, run, load_strict(dst / "runs" / run / "config.json")["config"])
     build_scene_package(ctx, ctx.dir("package"))
     print(f"added to Studio as '{a.title}': {spz['splats_out']} splats, {spz['bytes'] / 1e6:.1f} MB")

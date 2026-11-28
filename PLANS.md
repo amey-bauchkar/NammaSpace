@@ -810,3 +810,10 @@ bundle adjustment chosen on held-out renders); test-area experiments (18.4 dB / 
 stored poses; longer training LPIPS 0.454). Final-test photos unopened. Targeted tests: 16 passed; full suite not rerun.
 
 Blocked: two fatal hardware errors (hard resets) during training. No full-room model yet.
+
+## HP Omen update (2026-11-29): full lab reconstructed
+
+Full room trained from both passes (2.56 M splats, 80k steps) and packaged as projects/lab-omen-full-20261129-448fec.
+Final test (opened once, 120 views): colour-fitted PSNR 20.94, LPIPS 0.471. Python 565 passed, 20 skipped; web 44
+passed, 8 skipped; trainer tests with PyTorch 12 passed, 1 not runnable. Full report:
+HP_OMEN_RECONSTRUCTION_AND_FIDELITY_REPORT.md. Blocker: the laptop's hardware is untested after two hard resets.
