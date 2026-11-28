@@ -216,6 +216,12 @@ transform: `runs/hp_omen/full/init_T.json`). The delivered model was produced wi
 `runs/hp_omen/diag/`, which the command repackages; the module reproduced their loop-closure poses to 0.01 cm. The
 command has no GPU-memory watchdog.
 
+End-to-end check of the command (555 test-area photos from both passes, 600 training steps): passed. 555/555 photos in
+one verified component; 2,803 accepted loop closures; bundle adjustment median reprojection 1.31 px, scale 1.010 to the
+pose graph; trainer started and finished. It checks that the path runs, not the quality of a full-length training. The
+command's new default training settings (SH 1, 3.2 M cap, checkpoints) were each used in the delivered run but not run
+together through this command.
+
 ## 11. Regression results
 
 - Python: **565 passed, 20 skipped**. Web: **44 passed, 8 skipped** (no built site).

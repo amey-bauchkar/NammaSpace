@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-29 05:05",
+ "updated": "2026-11-29 05:40",
  "branch": "hp-omen/gpu-fidelity",
  "base_commit": "135db96",
  "user_instruction": "user is away: proceed without asking (local work only: no push, deploy or upload)",
@@ -88,18 +88,17 @@
   "packaged and opened in the viewer",
   "final-test evaluation",
   "trainer tests with PyTorch: 12 passed, 1 not runnable",
-  "report"
+  "report",
+  "end-to-end run of reconstruct_multipass.py"
  ],
  "milestones_pending": [
-  "end-to-end run of reconstruct_multipass.py (running)",
   "hardware diagnostics (user)"
  ],
- "active_processes": [
-  "scripts/splat/reconstruct_multipass.py end-to-end check -> runs/hp_omen/e2e"
- ],
+ "active_processes": [],
  "best_poses_so_far": "runs/hp_omen/poses/ba2_aligned.json",
  "next_actions": [
-  "record the end-to-end result"
+  "user: run HP hardware diagnostics before more long GPU runs",
+  "optional: wire the multi-pass camera solution into Studio's photoreal button"
  ],
  "blockers": [
   "laptop hardware untested after two fatal hardware errors"
@@ -234,5 +233,6 @@
    "psnr_pose": 23.81,
    "lpips_pose": 0.433
   }
- }
+ },
+ "e2e_pipeline_check": "reconstruct_multipass.py on 555 photos of both passes: passed (555/555 connected, 2803 loop closures, BA median reprojection 1.31 px, 600-step training finished)"
 }
