@@ -14,6 +14,7 @@ GPU; photos are scaled to --max-side px. Progress lines "step N/M loss L psnr P 
 import argparse
 import json
 import math
+import os
 import random
 import time
 from pathlib import Path
@@ -73,6 +74,8 @@ def ssim(a, b, win=11):
     """SSIM of two (1,3,H,W) images in [0,1] (Gaussian window, as in 3DGS).
     (A separable / batched version gave the same numbers on contiguous test images but made training diverge and run
     3x slower on the permuted (channels-last) renders - 2026-10-26; keep this form.)"""
+    # grouped convolutions on a permuted view are ~3x slower; the copy changes no value or gradient (checked bit for bit)
+    a, b = a.contiguous(), b.contiguous()
     g = torch.exp(-((torch.arange(win, device=a.device) - win // 2) ** 2) / (2 * 1.5 ** 2))
     g = (g / g.sum())[None, :] * (g / g.sum())[:, None]
     w = g.expand(3, 1, win, win)
@@ -223,6 +226,9 @@ def main(argv=None):
     ap.add_argument("--means-lr-mult", type=float, default=1.0, help="position step size (a dense start needs less)")
     ap.add_argument("--reg-visible", action="store_true",
                     help="opacity / size penalties only on the splats each photo sees (large scans)")
+    ap.add_argument("--checkpoint-every", type=int, default=0,
+                    help="save the whole optimiser state to <out>.ckpt every N steps and resume from it when the same "
+                         "command is run again (a crash then costs at most N steps; 0 = off)")
     ap.add_argument("--crop-size", type=int, default=1024)
     ap.add_argument("--coarse-until", type=float, default=0.3, help="fraction of steps on whole photos at --max-side")
     ap.add_argument("--photo-cache", help="folder for the decoded full-resolution photos (uncompressed; ~36 MB each "
@@ -237,7 +243,6 @@ def main(argv=None):
     if a.grow_grad2d is not None and (not math.isfinite(a.grow_grad2d) or a.grow_grad2d <= 0):
         ap.error("--grow-grad2d must be positive and finite")
     torch.manual_seed(a.seed); random.seed(a.seed); np.random.seed(a.seed)
-    import os
     dev = os.environ.get("NAMMA_SPLAT_DEVICE", "cuda")      # "cpu" only for the smoke test without a GPU
     t0 = time.time()
     cams, imgs, xyz, rgb = read_model(a.model, a.seed_points) if a.seed_points else read_model(a.model)
@@ -314,10 +319,20 @@ def main(argv=None):
         for v in views:
             v["mm"] = splat_crops.open_cached(v["full"]["path"])
 
+    ckpt_path = Path(a.out).with_suffix(".ckpt")
+    ck = None
+    if a.checkpoint_every and ckpt_path.exists():
+        ck = torch.load(ckpt_path, map_location=dev, weights_only=True)
+        ran = {k: v for k, v in vars(a).items() if k != "checkpoint_every"}
+        if ck["args"] != ran or ck["names"] != [v["name"] for v in views]:
+            raise SystemExit(f"{ckpt_path} was written by a different run (settings or photos); move it away first")
+
     # start: one splat per SfM point, size from the distance to its 3 nearest neighbours
-    pts = torch.from_numpy(xyz).to(dev)
+    pts = torch.from_numpy(xyz).to(dev) if ck is None else ck["params"]["means"][:4]      # resuming: shapes only
     # mean distance to the 3 nearest neighbours, in chunks on the GPU (150 k points: 150 k x 150 k at once won't fit)
-    if len(pts) > 300_000:                              # a dense start (millions): brute force would not finish
+    if ck is not None:
+        knn = torch.ones(len(pts), device=dev)
+    elif len(pts) > 300_000:                              # a dense start (millions): brute force would not finish
         from scipy.spatial import cKDTree
         dk = cKDTree(xyz).query(xyz, k=4, workers=-1)[0][:, 1:].mean(1)
         knn = torch.from_numpy(dk.astype(np.float32)).to(dev)
@@ -326,6 +341,8 @@ def main(argv=None):
         knn = torch.cat([torch.cdist(pts[i:i + ch], pts).topk(4, largest=False).values[:, 1:].mean(1)
                          for i in range(0, len(pts), ch)])
     n = len(pts)
+    if ck is not None:
+        rgb = rgb[:n]
     params = torch.nn.ParameterDict({
         "means": torch.nn.Parameter(pts.clone()),
         "scales": torch.nn.Parameter(torch.log(knn.clamp_min(1e-7))[:, None].repeat(1, 3)),
@@ -334,6 +351,8 @@ def main(argv=None):
         "sh0": torch.nn.Parameter(((torch.from_numpy(rgb).to(dev) - 0.5) / C0)[:, None, :]),
         "shN": torch.nn.Parameter(torch.zeros(n, (a.sh_degree + 1) ** 2 - 1, 3, device=dev)),
     })
+    if ck is not None:
+        params = torch.nn.ParameterDict({k: torch.nn.Parameter(ck["params"][k].clone()) for k in params})
     lrs = {"means": 1.6e-4 * scene_scale * a.means_lr_mult, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2, "sh0": 2.5e-3,
            "shN": 2.5e-3 / 20}
     opts = {k: torch.optim.Adam([{"params": params[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in lrs.items()}
@@ -405,8 +424,26 @@ def main(argv=None):
             tot = tot + along.mean() + (op[m].detach() * d[m].abs()).mean()
         return tot
 
-    order = []
-    for step in range(a.iters):
+    order, first_step = [], 0
+    every_opt = lambda: list(opts.values()) + extra
+    if ck is not None:
+        for opt, saved in zip(every_opt(), ck["optimisers"]):
+            opt.load_state_dict(saved)
+        sched.load_state_dict(ck["scheduler"])
+        state = ck["strategy_state"]
+        with torch.no_grad():
+            pose_d.copy_(ck["pose_d"])
+            app.copy_(ck["app"])
+            if grids is not None:
+                grids.copy_(ck["grids"])
+        order, first_step, t0 = ck["order"], ck["step"], time.time() - ck["elapsed"]
+        random.setstate(ck["python_rng"])
+        torch.set_rng_state(ck["torch_rng"].cpu())
+        if dev == "cuda":
+            torch.cuda.set_rng_state(ck["cuda_rng"].cpu())
+        print(f"resumed from step {first_step} ({len(params['means'])} splats)", flush=True)
+        del ck
+    for step in range(first_step, a.iters):
         if not order:
             order = random.sample(range(len(views)), len(views))
         vi = order.pop()
@@ -514,6 +551,21 @@ def main(argv=None):
         if a.max_splat_scale > 0:
             with torch.no_grad():
                 params["scales"].data.clamp_(max=math.log(a.max_splat_scale))
+        if a.checkpoint_every and (step + 1) % a.checkpoint_every == 0 and step + 1 < a.iters:
+            ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = ckpt_path.with_suffix(".ckpt.tmp")
+            with open(tmp, "wb") as stream:
+                torch.save({"step": step + 1, "args": {k: v for k, v in vars(a).items() if k != "checkpoint_every"},
+                            "names": [v["name"] for v in views], "params": {k: v.detach() for k, v in params.items()},
+                            "optimisers": [o.state_dict() for o in every_opt()], "scheduler": sched.state_dict(),
+                            "strategy_state": state, "pose_d": pose_d.detach(), "app": app.detach(),
+                            "grids": None if grids is None else grids.detach(), "order": order,
+                            "elapsed": time.time() - t0, "python_rng": random.getstate(),
+                            "torch_rng": torch.get_rng_state(),
+                            "cuda_rng": torch.cuda.get_rng_state() if dev == "cuda" else None}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())                     # a power cut must not leave an empty file
+            os.replace(tmp, ckpt_path)                        # the previous checkpoint stays until this one is whole
         if test and a.eval_every and (step + 1) % a.eval_every == 0 and step + 1 < a.iters:
             agg, _ = evaluate(params, test, dev, min(step // 1000, a.sh_degree), 0)
             print(f"eval step {step + 1} heldout colour PSNR {agg['colour']:.3f} {time.time() - t0:.0f}s", flush=True)
@@ -576,6 +628,7 @@ def main(argv=None):
         summary["heldout_per_photo"] = per
         print("heldout", json.dumps(summary["heldout"]), flush=True)
     (out_path.with_suffix(".json")).write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    ckpt_path.unlink(missing_ok=True)
     print("done", json.dumps({k: v for k, v in summary.items() if k != "heldout_per_photo"}), flush=True)
 
 
