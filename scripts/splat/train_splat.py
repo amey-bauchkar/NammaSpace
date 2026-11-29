@@ -85,7 +85,7 @@ def ssim(a, b, win=11):
 
 
 # --------------------------------------------------------------------------------------------- output
-def save_ply(path, p):
+def save_ply(path, p, *, stable_ids=False):
     means = p["means"].detach().cpu().numpy()
     n = len(means)
     sh0 = p["sh0"].detach().cpu().numpy().reshape(n, -1)                       # (n, 3)
@@ -95,9 +95,14 @@ def save_ply(path, p):
         [f"rot_{i}" for i in range(4)]
     data = np.concatenate([means, np.zeros_like(means), sh0, shn, p["opacities"].detach().cpu().numpy()[:, None],
                            p["scales"].detach().cpu().numpy(), p["quats"].detach().cpu().numpy()], axis=1)
-    arr = np.empty(n, dtype=[(f, "f4") for f in fields])
+    if stable_ids and n > 2**24:
+        raise ValueError("row_id exceeds the exact integer range of the float32 PLY reader")
+    props = fields + (["row_id"] if stable_ids else [])
+    arr = np.empty(n, dtype=[(f, "f4") for f in props])
     for i, f in enumerate(fields):
         arr[f] = data[:, i]
+    if stable_ids:
+        arr["row_id"] = np.arange(n, dtype=np.uint32)
     PlyData([PlyElement.describe(arr, "vertex")]).write(str(path))
 
 
@@ -117,11 +122,11 @@ def se3_exp(d):
     return T
 
 
-def render(params, viewmat, K, W, H, sh_degree, mode="RGB"):
+def render(params, viewmat, K, W, H, sh_degree, mode="RGB", *, absgrad=False):
     colors = torch.cat([params["sh0"], params["shN"]], 1)
     return rasterization(params["means"], params["quats"], torch.exp(params["scales"]), torch.sigmoid(params["opacities"]),
                          colors, viewmat[None], K[None], W, H, sh_degree=sh_degree, packed=False,
-                         rasterize_mode="antialiased", render_mode=mode)
+                         rasterize_mode="antialiased", render_mode=mode, **({"absgrad": True} if absgrad else {}))
 
 
 def psnr_of(a, b):
@@ -168,6 +173,7 @@ def main(argv=None):
     ap.add_argument("--model", required=True, help="COLMAP text model (PINHOLE cameras)")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--camera-table", help="private per-view training calibration output")
     ap.add_argument("--iters", type=int, default=7000)
     ap.add_argument("--max-side", type=int, default=1280)
     ap.add_argument("--cap", type=int, default=500_000, help="maximum number of splats (GPU memory)")
@@ -175,6 +181,14 @@ def main(argv=None):
                     help="clamp each Gaussian axis to this many metres (0 = no limit)")
     ap.add_argument("--sh-degree", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--absgrad", action="store_true")
+    ap.add_argument("--grow-grad2d", type=float, default=None)
+    ap.add_argument("--depth-edge-mask", action="store_true")
+    ap.add_argument("--bilateral-appearance", action="store_true")
+    ap.add_argument("--blur-motion", help="JSON per image SE3 displacement over exposure, in camera coordinates")
+    ap.add_argument("--blur-samples", type=int, default=3)
+    ap.add_argument("--seed-radius-multiplier", type=float, default=10,
+                    help="maximum seed distance as a multiple of camera spread; 0 uses the prepared seed inventory")
     ap.add_argument("--pose-opt", action="store_true", help="correct each camera's pose while training")
     ap.add_argument("--appearance", action="store_true", help="per-photo colour gain + offset (auto exposure)")
     ap.add_argument("--holdout", type=int, default=0, help="hold out every N-th photo and score the splat on them")
@@ -213,6 +227,14 @@ def main(argv=None):
     ap.add_argument("--photo-cache", help="folder for the decoded full-resolution photos (uncompressed; ~36 MB each "
                                          "for 4032x3024). Default: <out>.photo_cache")
     a = ap.parse_args(argv)
+    if a.absgrad and a.strategy != "default":
+        ap.error("--absgrad requires --strategy default")
+    if a.bilateral_appearance and a.appearance:
+        ap.error("evaluate bilateral appearance separately from --appearance")
+    if a.blur_motion and (a.strategy != "none" or a.blur_samples < 2 or a.full_res_crops):
+        ap.error("blur experiment currently requires --strategy none, at least 2 samples, whole images")
+    if a.grow_grad2d is not None and (not math.isfinite(a.grow_grad2d) or a.grow_grad2d <= 0):
+        ap.error("--grow-grad2d must be positive and finite")
     torch.manual_seed(a.seed); random.seed(a.seed); np.random.seed(a.seed)
     import os
     dev = os.environ.get("NAMMA_SPLAT_DEVICE", "cuda")      # "cpu" only for the smoke test without a GPU
@@ -262,8 +284,13 @@ def main(argv=None):
     views = [v for v, k in zip(views, keep) if k]
     scene_scale = max(float(np.percentile(dist[keep], 90)) * 1.1, 0.01)
     # start points far outside the cameras' reach are the same kind of outlier
-    near = np.linalg.norm(xyz - np.median(centres[keep], axis=0), axis=1) <= 10 * scene_scale
-    xyz, rgb = xyz[near], rgb[near]
+    if not math.isfinite(a.seed_radius_multiplier) or a.seed_radius_multiplier < 0:
+        ap.error("--seed-radius-multiplier must be finite and nonnegative")
+    if a.seed_radius_multiplier and len(xyz):
+        near = np.linalg.norm(xyz - np.median(centres[keep], axis=0), axis=1) <= a.seed_radius_multiplier * scene_scale
+        xyz, rgb = xyz[near], rgb[near]
+    if len(xyz) < 4:
+        raise SystemExit("fewer than four usable seed points")
     if a.holdout_names:
         hn = set(Path(a.holdout_names).read_text(encoding="utf-8").split())
         test = [v for v in views if v["name"] in hn]
@@ -315,7 +342,12 @@ def main(argv=None):
         state = strategy.initialize_state()
     elif a.strategy == "default":
         from gsplat.strategy import DefaultStrategy
-        strategy = DefaultStrategy(refine_stop_iter=int(a.iters * 0.5), reset_every=a.reset_every, refine_every=200)
+        options = {}
+        if a.absgrad:
+            options.update(absgrad=True, grow_grad2d=a.grow_grad2d or .0008)
+        elif a.grow_grad2d is not None:
+            options["grow_grad2d"] = a.grow_grad2d
+        strategy = DefaultStrategy(refine_stop_iter=int(a.iters * 0.5), reset_every=a.reset_every, refine_every=200, **options)
         strategy.check_sanity(params, opts)
         state = strategy.initialize_state(scene_scale=scene_scale)
     else:
@@ -335,6 +367,18 @@ def main(argv=None):
         """Row i of a per-photo parameter table (a sparse gradient with --sparse-cams)."""
         return Fn.embedding(torch.tensor([i], device=dev), table, sparse=True) if a.sparse_cams else table[i:i + 1]
 
+    grids = None
+    if a.bilateral_appearance:
+        grids = torch.nn.Parameter(torch.zeros(len(views),12,4,8,8,device=dev))
+        extra.append(torch.optim.Adam([grids], lr=1e-3))
+    blur_motion = {}
+    if a.blur_motion:
+        blur_motion = json.loads(Path(a.blur_motion).read_text(encoding="utf-8"))
+        if set(blur_motion) - {v["name"] for v in views}:
+            ap.error("blur motion includes observations outside training")
+        for name, displacement in blur_motion.items():
+            if np.asarray(displacement).shape != (6,) or not np.isfinite(displacement).all():
+                ap.error("blur motion must contain finite 6-vector exposure displacements")
     walls = json.loads(Path(a.walls).read_text(encoding="utf-8"))["walls"] if a.walls else []
     for w in walls:
         for k in ("u", "side", "up"):
@@ -384,9 +428,22 @@ def main(argv=None):
             V = se3_exp(cam_row(pose_d, vi))[0] @ V
         use_depth = a.depth_dir is not None and v["depth"] is not None
         out, alpha, info = render(params, V, K, W, H, min(step // 1000, a.sh_degree),
-                                  "RGB+ED" if use_depth else "RGB")
+                                  "RGB+ED" if use_depth else "RGB", **({"absgrad": True} if a.absgrad else {}))
         if use_depth:
             out, rd = out[..., :3], out[..., 3]
+        if v["name"] in blur_motion:
+            displacement = torch.tensor(blur_motion[v["name"]], device=dev, dtype=V.dtype)
+            colours = []
+            for fraction in torch.linspace(-.5, .5, a.blur_samples, device=dev):
+                blurred = render(params, se3_exp((fraction*displacement)[None])[0] @ V,
+                                 K, W, H, min(step//1000, a.sh_degree))[0]
+                colours.append(blurred)
+            out = torch.stack(colours).mean(0)
+        if grids is not None:
+            from bilateral import apply_grid, regularisation
+            box = (x0/v["full"]["W"], y0/v["full"]["H"],
+                   (x0+cw-1)/v["full"]["W"], (y0+chh-1)/v["full"]["H"]) if fine else (0,0,1,1)
+            out = apply_grid(out, grids[vi], box)
         if a.appearance:
             av = cam_row(app, vi)[0]
             out = out * torch.exp(av[:3]) + av[3:]
@@ -395,6 +452,8 @@ def main(argv=None):
             strategy.step_pre_backward(params, opts, state, step, info)
         l1 = (out - gt).abs().mean()
         loss = 0.8 * l1 + 0.2 * (1 - ssim(out.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2)))
+        if grids is not None:
+            loss = loss + 1e-4*regularisation(grids[vi])
         if a.appearance and a.app_reg > 0:
             loss = loss + app_penalty
         o_reg = a.opacity_reg if step < a.reg_until * a.iters else 0.0
@@ -411,11 +470,19 @@ def main(argv=None):
             loss = loss + o_reg * torch.sigmoid(params["opacities"]).mean() + a.scale_reg * torch.exp(params["scales"]).mean()
         if use_depth:                                    # relative depth error where the mesh is seen
             md = v["depth"].to(dev)
+            depth_valid = None
+            if a.depth_edge_mask:
+                from depth_edges import reliable_depth
+                depth_valid = reliable_depth(md)
             if dwin is not None:                         # the depth pixels under this window (aligned by crop_box)
                 dx0, dy0, dnw, dnh = dwin
                 md = md[dy0:dy0 + dnh, dx0:dx0 + dnw]
+                if depth_valid is not None:
+                    depth_valid = depth_valid[dy0:dy0 + dnh, dx0:dx0 + dnw]
             rdd = Fn.interpolate(rd[:, None], size=md.shape, mode="area")[0, 0]
             m = md > 0.1
+            if depth_valid is not None:
+                m = m & depth_valid
             if m.any():
                 loss = loss + a.depth_weight * ((rdd[m] - md[m]).abs() / md[m]).mean()
         if walls and step >= 3000:
@@ -456,7 +523,33 @@ def main(argv=None):
                   flush=True)
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    save_ply(out_path, params)
+    save_ply(out_path, params, stable_ids=bool(a.camera_table))
+    if grids is not None:
+        np.save(out_path.with_suffix(".bilateral.npy"), grids.detach().cpu().numpy())
+    if a.blur_motion:
+        out_path.with_suffix(".blur.json").write_text(json.dumps(blur_motion), encoding="utf-8")
+    if a.camera_table:
+        import platform
+        from importlib.metadata import version
+        checkpoint_dir = Path(a.camera_table).parent
+        for filename, payload in [
+            ("config.json", vars(a)),
+            ("provenance.json", {"torch": str(torch.__version__), "gsplat": version("gsplat"),
+                                 "cuda": torch.version.cuda, "python": platform.python_version(),
+                                 "gpu": torch.cuda.get_device_name() if dev == "cuda" else None})]:
+            with (checkpoint_dir / filename).open("x", encoding="utf-8") as stream:
+                json.dump(payload, stream, allow_nan=False)
+        rows = []
+        for i, view in enumerate(views):
+            colour = app[i].detach()
+            rows.append({"name": view["name"], "width": view["img"].shape[1],
+                         "height": view["img"].shape[0], "K": view["K"].tolist(),
+                         "T_camera_from_world": view["viewmat"].tolist(),
+                         "train_delta_se3": pose_d[i].detach().tolist(),
+                         "colour_gain": colour[:3].exp().tolist(),
+                         "colour_offset": colour[3:].tolist()})
+        with Path(a.camera_table).open("x", encoding="utf-8") as stream:
+            json.dump(rows, stream, allow_nan=False)
     if full_res:                                         # the cache is a decoded copy of the photos: free the disk
         import shutil
         for v in views:
