@@ -42,6 +42,15 @@ function badge(status) {
   return el('span', { class: `badge ${cls}` }, label);
 }
 
+function splatPreviewUrl(project) {
+  const preview = project.splat_preview;
+  if (!preview || !/^run-\d{8}-\d{6}(?:-[a-z0-9]+)?$/.test(preview.run_id)) return null;
+  const camera = [preview.center, preview.forward, preview.up];
+  if (!camera.every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) return null;
+  const query = new URLSearchParams({ splatProject: project.project_id });
+  return `viewer.html?${query}`;
+}
+
 function messageList(items) {
   const ul = el('ul', { class: 'warn-list' });
   for (const m of items) {
@@ -89,20 +98,24 @@ async function home() {
   for (const p of projects) {
     const last = p.runs[p.runs.length - 1];
     const lastSuccess = [...p.runs].reverse().find((r) => r.status === 'succeeded' || r.has_package);
+    const preview = splatPreviewUrl(p);
+    const viewUrl = lastSuccess
+      ? `viewer.html?package=${encodeURIComponent(`/files/${p.project_id}/runs/${lastSuccess.run_id}/90_package/scene_package.json`)}&project=${encodeURIComponent(p.project_id)}&run=${encodeURIComponent(lastSuccess.run_id)}`
+      : preview;
     const actions = el('div', { class: 'row' },
-      last ? badge(last.status) : el('span', { class: 'badge' }, 'not processed'),
-      lastSuccess ? el('a', {
+      last ? badge(last.status) : preview ? badge('succeeded') : el('span', { class: 'badge' }, 'not processed'),
+      viewUrl ? el('a', {
         class: 'btn',
         style: 'background:var(--neo-secondary);font-size:13px;padding:6px 12px;box-shadow:var(--neo-shadow-xs)',
-        href: `viewer.html?package=${encodeURIComponent(`/files/${p.project_id}/runs/${lastSuccess.run_id}/90_package/scene_package.json`)}&project=${encodeURIComponent(p.project_id)}&run=${encodeURIComponent(lastSuccess.run_id)}`
+        href: viewUrl
       }, 'View 3D') : null,
       el('a', { class: 'btn secondary', href: `#/project/${p.project_id}` }, 'Open'),
       el('button', { type: 'button', class: 'danger', 'aria-label': `Delete ${p.title}`, onclick: async () => {
         if (!confirm(`Delete "${p.title}"? It moves to the bin; you can restore it from there.`)) return;
         try { await api(`/projects/${p.project_id}`, { method: 'DELETE' }); home(); } catch (e) { alert(e.message); }
       } }, 'Delete'));
-    list.append(el('li', { class: lastSuccess ? 'project-card-has-model' : '' },
-      el('div', {}, el('strong', {}, p.title), el('div', { class: 'small muted' }, `${p.uploads} files · created ${p.created_at.slice(0, 16).replace('T', ' ')}`)),
+    list.append(el('li', { class: viewUrl ? 'project-card-has-model' : '' },
+      el('div', {}, el('strong', {}, p.title), el('div', { class: 'small muted' }, `${preview ? '3D splat' : `${p.uploads} files`} · created ${p.created_at.slice(0, 16).replace('T', ' ')}`)),
       actions));
   }
   showBin();
@@ -293,6 +306,8 @@ async function project(pid) {
   let p = await api(`/projects/${pid}`);
   $('#crumb').textContent = p.title;
   f('title').textContent = p.title;
+  const preview = splatPreviewUrl(p);
+  if (preview) f('title').after(el('a', { class: 'btn', href: preview }, 'View 3D'));
 
   const renameBtn = $('#rename-btn');
   const renameForm = $('#rename-form');
@@ -783,6 +798,7 @@ async function showSplat(pid, rid) {
     if (frames.map(String).includes(previous)) selector.value = previous;
     f('native-frame-label').hidden = running || frames.length < 2;
     f('native-baseline').hidden = running || frames.length === 0;
+    f('compare-appearance').hidden = running || !s.can_compare_appearance;
     f('splat-barbox').hidden = !running;
     f('splat-bar').style.width = `${Math.round(100 * (s.fraction || 0))}%`;
     f('splat-cancel').hidden = !running;
@@ -793,7 +809,14 @@ async function showSplat(pid, rid) {
     if (running) box.append(el('p', { class: 'small' }, `${s.label || 'Working'}… ${Math.round(100 * (s.fraction || 0))}%`));
     else if (s.status === 'done') {
       const r = s.result || {};
-      if (r.kind === 'private_native_checkpoint') {
+      if (r.kind === 'private_appearance_trial') {
+        const delta = Number(r.trained_delta_db);
+        const change = `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} dB`;
+        const reason = r.training_decision?.startsWith('reject')
+          ? 'The new reconstruction missed the development quality threshold.'
+          : 'The new reconstruction needs independent validation.';
+        box.append(el('div', { class: 'callout' }, `Existing walkthrough retained. ${reason} Average photo-match change was ${change}.`));
+      } else if (r.kind === 'private_native_checkpoint') {
         box.append(el('div', { class: 'callout ok' }, 'Private LiDAR baseline ready for evaluation.'));
       } else box.append(el('div', { class: 'callout ok' }, `Ready: ${(r.splats || 0).toLocaleString()} splats from ${r.keyframes} photos. Open the 3D walkthrough to see it.`));
     } else if (s.status === 'error') box.append(el('div', { class: 'callout bad' }, s.error || 'Failed.'));
@@ -813,6 +836,7 @@ async function showSplat(pid, rid) {
     } catch (e) { f('splat-state').replaceChildren(el('div', { class: 'callout bad' }, e.message)); }
   };
   f('splat-go').onclick = () => start(url, {});
+  f('compare-appearance').onclick = () => start(url + '/compare-appearance', {});
   f('native-baseline').onclick = () => start(url + '/native-baseline', { coordinate_frame: Number(f('native-frame').value) });
   f('splat-cancel').onclick = () => api(`${url}/cancel`, { method: 'POST', body: '{}' }).then(poll);
   const s = await api(url);

@@ -116,6 +116,7 @@ class SceneApp {
     }
     this.appearance = root;
     this.scene.add(root);
+    this.onAppearanceChange?.();
     return tris;
   }
 
@@ -158,9 +159,170 @@ async function api(path, opts = {}) {
   return body;
 }
 
+async function openStudioSplat(app, projectId) {
+  if (!/^[a-z0-9-]+$/.test(projectId)) throw new Error('Invalid Studio project ID');
+  const projectPath = encodeURIComponent(projectId);
+  const response = await fetch(`/api/projects/${projectPath}`);
+  if (!response.ok) throw new Error(`Could not open Studio project (HTTP ${response.status})`);
+  const project = await response.json();
+  const view = project.splat_preview;
+  const worldUp = view?.world_up ?? view?.up;
+  const validVector = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (!view || !/^run-\d{8}-\d{6}(?:-[a-z0-9]+)?$/.test(view.run_id)
+      || ![view.center, view.forward, worldUp].every(validVector)
+      || !Math.hypot(...worldUp) || !Math.hypot(...view.forward)) {
+    throw new Error('This project has no usable splat viewpoint');
+  }
+  $('title').textContent = project.title;
+  document.title = `${project.title} – 3D walkthrough`;
+  $('studio-link').href = `studio.html#/project/${projectPath}`;
+  $('studio-link').hidden = false;
+  $('error-retry').onclick = () => location.reload();
+  for (const id of ['search-form', 'cam-prev', 'measure-btn']) {
+    const element = $(id);
+    if (id === 'search-form') element.closest('section').hidden = true;
+    else element.hidden = true;
+  }
+  for (const id of ['cam-next', 'cam-label', 'mode-toggle']) $(id).hidden = true;
+  $('mode-toggle').closest('section').querySelector('h2').textContent = 'View controls';
+  $('inspect-estimates').closest('section').hidden = true;
+  $('hint').querySelectorAll('span').forEach((item) => {
+    const key = item.querySelector('kbd')?.textContent;
+    if (['F', 'M', 'N'].includes(key)) item.hidden = true;
+    if (key === 'W') item.lastChild.textContent = ' move';
+  });
+  for (const term of $('help').querySelectorAll('dt')) {
+    if (['Fly / walk', 'Measure', 'Photo viewpoints'].includes(term.textContent)) {
+      term.hidden = true;
+      term.nextElementSibling.hidden = true;
+    } else if (term.textContent === 'Walk') term.textContent = 'Move';
+  }
+  $('help').querySelector('p').textContent = 'Move freely through the scene. Use E or Space to rise, and Q or C to descend.';
+  const rotation = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(...worldUp).normalize(), new THREE.Vector3(0, 1, 0));
+  const transform = new THREE.Matrix4().makeRotationFromQuaternion(rotation);
+  const position = new THREE.Vector3(...view.center).applyQuaternion(rotation);
+  const heading = new THREE.Vector3(...view.forward).applyQuaternion(rotation);
+  if (view.world_up && Math.hypot(heading.x, heading.z) > 1e-6) heading.y = 0;
+  const target = heading.add(position);
+  const modelUrl = `/files/${projectPath}/runs/${view.run_id}/90_package/model.spz`;
+  setLoading('Loading the Gaussian splat…', 0.2);
+  const { SparkRenderer, SplatMesh } = await import('../vendor/spark/spark.module.js');
+  app.spark = new SparkRenderer({ renderer: app.renderer });
+  app.scene.add(app.spark);
+  const splat = new SplatMesh({ url: modelUrl });
+  await splat.initialized;
+  splat.matrixAutoUpdate = false;
+  splat.matrix.copy(transform);
+  app.scene.add(splat);
+  app.splat = splat;
+  const count = splat.packedSplats.numSplats;
+  if (!count) throw new Error('The model has no Gaussian splats');
+  for (const [label, value] of [
+    ['Representation', 'Gaussian splat'], ['Splats', count.toLocaleString()],
+    ['Scale', 'Unknown'], ['Navigation', 'Free movement'],
+  ]) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = label;
+    dd.textContent = value;
+    $('about').append(dt, dd);
+  }
+  const walker = new Walker(app.camera, { eyeHeight: 0.65 });
+  state.walker = walker;
+  const startPose = () => {
+    walker.setMode('fly');
+    walker.setPose(position.toArray(), target.toArray());
+    $('hud-mode').textContent = 'fly';
+  };
+  startPose();
+  wireControls(app, walker, startPose, { freeFlight: true });
+  wireSceneCeiling(app, () => splat, position.y);
+  const estimate = view.estimated_ceiling;
+  if (estimate?.run_id === view.run_id && /^[a-f0-9]{64}$/.test(estimate.sha256) && validVector(estimate.target)) {
+    const row = $('reset-view').parentElement;
+    const button = document.createElement('button');
+    button.className = 'secondary';
+    button.type = 'button';
+    button.textContent = 'Show estimated ceiling';
+    button.setAttribute('aria-pressed', 'false');
+    row.append(button);
+    let layer;
+    let framed = false;
+    let station = 0;
+    const next = document.createElement('button');
+    next.className = 'secondary';
+    next.type = 'button';
+    next.textContent = 'Next ceiling angle';
+    next.hidden = true;
+    row.append(next);
+    const visit = () => {
+      const stations = layer.userData.ceilingStations;
+      const { center, target } = stations[station];
+      const point = v => new THREE.Vector3(...v).applyMatrix4(transform).toArray();
+      walker.setPose(point(center), point(target));
+      toast(`Ceiling region ${Math.floor(station / 2) + 1} of ${stations.length / 2} · angle ${station % 2 + 1} of 2`);
+    };
+    next.onclick = () => {
+      station = (station + 1) % layer.userData.ceilingStations.length;
+      visit();
+    };
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        if (!layer) {
+          const url = `/files/${projectPath}/published/${view.run_id}/ceiling-${estimate.sha256}.json`;
+          const response = await fetch(url);
+          if (!response.ok) throw new Error('Ceiling asset unavailable');
+          const bytes = await response.arrayBuffer();
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+          const hex = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('');
+          if (hex !== estimate.sha256) throw new Error('Ceiling version mismatch');
+          const { ceilingPatch } = await import('./ceilingPatch.js');
+          layer = ceilingPatch(JSON.parse(new TextDecoder().decode(bytes)), transform);
+          layer.visible = false;
+          app.scene.add(layer);
+        }
+        layer.visible = !layer.visible;
+        next.hidden = !(layer.visible && layer.userData.ceilingStations);
+        button.textContent = layer.visible ? 'Hide estimated ceiling' : 'Show estimated ceiling';
+        button.setAttribute('aria-pressed', String(layer.visible));
+        if (layer.visible && !framed) {
+          if (layer.userData.ceilingStations) {
+            const angle = Number(params.get('ceilingAngle'));
+            if (Number.isInteger(angle) && angle >= 1 && angle <= layer.userData.ceilingStations.length) station = angle - 1;
+            visit();
+          }
+          else {
+            walker.setPose(position.toArray(), new THREE.Vector3(...estimate.target).applyMatrix4(transform).toArray());
+            toast('Estimated ceiling preview near the entrance');
+          }
+          framed = true;
+        }
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    if (params.get('estimatedCeiling') === '1') button.click();
+  }
+  state.splat = { splats: count, shown: true };
+  state.phase = 'ready';
+  $('loading').hidden = true;
+  $('hud-lod').hidden = false;
+  $('hud-lod').textContent = `${(count / 1e6).toFixed(2)} M splats`;
+  let last = performance.now();
+  app.renderer.setAnimationLoop((now) => {
+    walker.update(Math.min(0.1, (now - last) / 1000));
+    last = now;
+    app.render();
+  });
+}
+
 async function main() {
   const app = new SceneApp($('view'));
   state.app = app;
+  if (params.has('splatProject')) return openStudioSplat(app, params.get('splatProject'));
   if (studio) {
     $('studio-link').hidden = false;
     $('studio-link').href = `studio.html#/project/${encodeURIComponent(studio.project)}`;
@@ -314,7 +476,7 @@ async function main() {
   };
   app.frameNo = 0;
   app.raf = requestAnimationFrame(tick);
-  wireControls(app, walker, startPose, data);
+  wireControls(app, walker, startPose);
   wireMeasure({ app, pkg, eye });
 
   // ---- POIs
@@ -328,6 +490,8 @@ async function main() {
   wireViewpoints(ctx, startPose);
   wireMinimap(ctx);
   if (studio) wireStudioTools(ctx);
+  wireMeshCeilings(ctx);
+  wireSceneCeiling(app, () => app.appearance, eye);
 
   // ---- estimated surfaces (holes in walls / floor / ceiling closed with flat planes; never scanned geometry)
   if (data.estimated) {
@@ -380,9 +544,104 @@ async function main() {
   if (params.has('selftest')) await runSelftest(ctx, startPose);
 }
 
+function wireSceneCeiling(app, source, eyeY) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary';
+  button.textContent = 'Estimate all ceilings';
+  button.setAttribute('aria-pressed', 'false');
+  $('reset-view').parentElement.append(button);
+  let layer;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (!layer) {
+        button.textContent = 'Estimating ceilings…';
+        const { buildSceneCeiling } = await import('./sceneCeiling.js');
+        let root;
+        do {
+          root = source();
+          layer = await buildSceneCeiling(root, eyeY);
+          if (root !== source() && layer) {
+            layer.geometry.dispose(); layer.material.dispose(); layer = null;
+          }
+        } while (root !== source());
+        if (!layer) {
+          button.textContent = 'Estimate all ceilings';
+          toast('Insufficient overhead geometry for a ceiling estimate');
+          return;
+        }
+        layer.visible = false;
+        app.scene.add(layer);
+      }
+      layer.visible = !layer.visible;
+      button.textContent = layer.visible ? 'Hide all estimated ceilings' : 'Show all estimated ceilings';
+      button.setAttribute('aria-pressed', String(layer.visible));
+    } catch (error) {
+      button.textContent = 'Retry ceiling estimate';
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  if (params.get('allCeilings') === '1') button.click();
+}
+
+function wireMeshCeilings({ app, eye }) {
+  const btn = document.createElement('button');
+  btn.className = 'secondary';
+  btn.type = 'button';
+  btn.textContent = 'Estimate enclosed mesh holes';
+  btn.setAttribute('aria-pressed', 'false');
+  $('reset-view').parentElement.append(btn);
+  let layer, requested = false, generation = 0;
+  const discard = obj => {
+    app.scene.remove(obj);
+    obj.traverse(m => { m.geometry?.dispose(); m.material?.dispose(); });
+  };
+  const build = async () => {
+    const version = ++generation;
+    btn.disabled = true;
+    btn.textContent = 'Checking ceiling openings…';
+    try {
+      const { estimateMeshCeilings } = await import('./meshCeilings.js');
+      const result = await estimateMeshCeilings(app.appearance, eye);
+      if (version !== generation) { discard(result); return; }
+      layer = result;
+      layer.visible = !app.meshHidden;
+      app.scene.add(layer);
+      btn.textContent = layer.children.length ? 'Hide estimated ceilings' : 'No supported ceiling openings';
+      btn.disabled = !layer.children.length;
+      btn.setAttribute('aria-pressed', String(!!layer.children.length));
+      toast(`${layer.children.length} enclosed ceiling openings estimated`);
+    } catch (err) {
+      if (version !== generation) return;
+      requested = false;
+      btn.disabled = false;
+      btn.textContent = 'Retry ceiling estimate';
+      toast(err.message);
+    }
+  };
+  app.onAppearanceChange = () => {
+    if (layer) { discard(layer); layer = null; }
+    if (requested) build();
+  };
+  app.onMeshVisibility = hidden => {
+    btn.hidden = hidden;
+    if (layer) layer.visible = requested && !hidden;
+  };
+  btn.onclick = () => {
+    if (!layer) { requested = true; build(); return; }
+    requested = layer.visible = !layer.visible;
+    btn.setAttribute('aria-pressed', String(requested));
+    btn.textContent = requested ? 'Hide estimated ceilings' : 'Show estimated ceilings';
+  };
+}
+
 /** Estimated surfaces: a separate, clearly labelled layer, already in the model frame (no to_model). */
 function setMeshHidden(app, hidden) {
   app.meshHidden = hidden;
+  app.onMeshVisibility?.(hidden);
   if (app.appearance) app.appearance.traverse((o) => { if (o.isMesh) o.material.visible = !hidden; });
 }
 
@@ -618,14 +877,14 @@ function renderAbout(pkg, quality) {
   }
 }
 
-function wireControls(app, walker, startPose) {
+function wireControls(app, walker, startPose, { freeFlight = false } = {}) {
   const canvas = app.canvas;
   const stage = $('stage');
   const typing = (e) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target && e.target.tagName);
   window.addEventListener('keydown', (e) => {
     if (typing(e) || !$('help').hidden || !$('poi-form').hidden) return;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-    if (e.code === 'KeyF') toggleMode(walker);
+    if (e.code === 'KeyF') { if (!freeFlight) toggleMode(walker); }
     else if (e.code === 'KeyR') { startPose(); toast('Back at the starting view'); }
     else if (e.code === 'BracketRight') $('cam-next').click();
     else if (e.code === 'BracketLeft') $('cam-prev').click();
