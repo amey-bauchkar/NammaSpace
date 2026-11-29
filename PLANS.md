@@ -1,5 +1,16 @@
 # Fidelity programme execution
 
+## Execution ownership transferred — 28 November 2026
+
+The user now wants ALL remaining implementation and validation on the friend's
+machine, including tasks that could run on this Intel laptop. Use
+docs/handoff/START_HERE.md, CONTINUE_PROMPT.md and REMAINING_WORK.md plus the
+portable pack's STATE.json/manifest. This is not a GPU-only handoff. Existing
+private captures, local source changes and in-progress experiments are preserved;
+the pack does not authorise their external upload. The original DISK process is
+left running and cannot migrate; obtain its eventual output or record a distinct
+replacement trial on the receiving machine. Do not restart completed milestones.
+
 ## Active continuation — full-scene evidence and regional AI
 
 Read docs/phase_reports/FULL_SCENE_AND_AI.md before resuming. Chrome work is
