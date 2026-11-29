@@ -172,6 +172,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True, help="COLMAP text model (PINHOLE cameras)")
     ap.add_argument("--seed-points", help="private alternate seed table in COLMAP points3D format")
+    ap.add_argument("--training-checkpoint", help="private atomic fixed-camera MCMC checkpoint")
+    ap.add_argument("--checkpoint-key", help="input, code and profile fingerprint for resume")
+    ap.add_argument("--checkpoint-every", type=int, default=4000)
+    ap.add_argument("--decode-crops-on-demand", action="store_true", help="decode full-resolution crops from source JPEGs without a disk cache")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--camera-table", help="private per-view training calibration output")
@@ -228,6 +232,9 @@ def main(argv=None):
     ap.add_argument("--photo-cache", help="folder for the decoded full-resolution photos (uncompressed; ~36 MB each "
                                          "for 4032x3024). Default: <out>.photo_cache")
     a = ap.parse_args(argv)
+    if a.training_checkpoint and (not a.checkpoint_key or a.checkpoint_every < 1 or not a.full_res_crops
+                                 or a.strategy != "mcmc" or a.pose_opt or a.appearance or a.bilateral_appearance):
+        ap.error("training checkpoints require a fingerprint and fixed-camera MCMC crop training")
     if a.absgrad and a.strategy != "default":
         ap.error("--absgrad requires --strategy default")
     if a.bilateral_appearance and a.appearance:
@@ -259,7 +266,8 @@ def main(argv=None):
         if full_res:
             fx_full = fx * pic.size[0] / w; fy_full = fy * pic.size[1] / h
             Kf = np.array([[fx_full, 0, cx * pic.size[0] / w], [0, fy_full, cy * pic.size[1] / h], [0, 0, 1]], np.float32)
-            full = {"path": splat_crops.cache_photo(cache_dir, im["name"], np.asarray(pic)), "W": pic.size[0],
+            photo_path = f if a.decode_crops_on_demand else splat_crops.cache_photo(cache_dir, im["name"], np.asarray(pic))
+            full = {"path": photo_path, "W": pic.size[0],
                     "H": pic.size[1], "K": torch.from_numpy(Kf)}
         k = min(1.0, a.max_side / max(pic.size))
         if k < 1:
@@ -305,13 +313,15 @@ def main(argv=None):
     if full_res:
         fw, fh = views[0]["full"]["W"], views[0]["full"]["H"]
         crop_steps = a.iters - int(a.coarse_until * a.iters)
+        source = ("on-demand JPEG decode" if a.decode_crops_on_demand else
+                  f"{splat_crops.gb(splat_crops.cache_bytes(len(views), fw, fh)):.1f} GB cache in {cache_dir}")
         print(f"full-resolution crops: {fw}x{fh} photos, {a.crop_size}px windows from step "
               f"{int(a.coarse_until * a.iters)}, each full-res pixel supervised ~"
-              f"{splat_crops.coverage_estimate(len(views), fw, fh, crop_steps, a.crop_size):.1f}x, photo cache "
-              f"{splat_crops.gb(splat_crops.cache_bytes(len(views), fw, fh)):.1f} GB in {cache_dir}", flush=True)
+              f"{splat_crops.coverage_estimate(len(views), fw, fh, crop_steps, a.crop_size):.1f}x, {source}", flush=True)
         rng_crop = np.random.default_rng(a.seed)
-        for v in views:
-            v["mm"] = splat_crops.open_cached(v["full"]["path"])
+        if not a.decode_crops_on_demand:
+            for v in views:
+                v["mm"] = splat_crops.open_cached(v["full"]["path"])
 
     # start: one splat per SfM point, size from the distance to its 3 nearest neighbours
     pts = torch.from_numpy(xyz).to(dev)
@@ -405,7 +415,14 @@ def main(argv=None):
         return tot
 
     order = []
-    for step in range(a.iters):
+    start_step = 0
+    if a.training_checkpoint:
+        import training_checkpoint
+        if Path(a.training_checkpoint).exists():
+            start_step, order, state = training_checkpoint.restore(a.training_checkpoint, a.checkpoint_key,
+                                                                    params, opts, sched, rng_crop)
+            print(f"Resuming after step {start_step}", flush=True)
+    for step in range(start_step, a.iters):
         if not order:
             order = random.sample(range(len(views)), len(views))
         vi = order.pop()
@@ -415,7 +432,12 @@ def main(argv=None):
         if fine:                                         # a full-resolution window of this photo
             dshape = tuple(v["depth"].shape) if (a.depth_dir and v["depth"] is not None) else None
             x0, y0, cw, chh, dwin = splat_crops.crop_box(v["full"]["W"], v["full"]["H"], a.crop_size, rng_crop, dshape)
-            gt = torch.from_numpy(splat_crops.read_window(v["mm"], x0, y0, cw, chh)).to(dev, non_blocking=True).float()[None] / 255.0
+            if a.decode_crops_on_demand:
+                with Image.open(v["full"]["path"]) as pic:
+                    window = np.array(pic.convert("RGB").crop((x0, y0, x0+cw, y0+chh)))
+            else:
+                window = splat_crops.read_window(v["mm"], x0, y0, cw, chh)
+            gt = torch.from_numpy(window).to(dev, non_blocking=True).float()[None] / 255.0
             K = splat_crops.crop_K(v["full"]["K"], x0, y0).to(dev)
         else:
             gt = v["img"].to(dev, non_blocking=True).float()[None] / 255.0
@@ -522,6 +544,9 @@ def main(argv=None):
                   f"{len(params['means'])} size p50/p99/max {float(sz.median()):.3f}/{float(sz.quantile(0.99)):.3f}/"
                   f"{float(sz.max()):.2f} gpu {(torch.cuda.max_memory_allocated() if dev == 'cuda' else 0) / 2**30:.2f} GB {time.time() - t0:.0f}s",
                   flush=True)
+        if a.training_checkpoint and (step+1) % a.checkpoint_every == 0:
+            training_checkpoint.save(a.training_checkpoint, a.checkpoint_key, step+1, params, opts, sched,
+                                     state, order, rng_crop)
     out_path = Path(a.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     save_ply(out_path, params, stable_ids=bool(a.camera_table))
@@ -551,7 +576,7 @@ def main(argv=None):
                          "colour_offset": colour[3:].tolist()})
         with Path(a.camera_table).open("x", encoding="utf-8") as stream:
             json.dump(rows, stream, allow_nan=False)
-    if full_res:                                         # the cache is a decoded copy of the photos: free the disk
+    if full_res and not a.decode_crops_on_demand:
         import shutil
         for v in views:
             v.pop("mm", None)

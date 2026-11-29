@@ -131,6 +131,38 @@ def test_trainer_runs_coarse_then_full_res_windows_on_cpu(tmp_path, monkeypatch)
     assert not out.with_suffix(".photo_cache").exists()                          # decoded cache removed
 
 
+def test_interrupted_mcmc_crop_training_resumes_same_parameters(tmp_path, monkeypatch):
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    g, s = fake_gsplat([])
+    monkeypatch.setitem(sys.modules, "gsplat", g)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy", s)
+    monkeypatch.setenv("NAMMA_SPLAT_DEVICE", "cpu")
+    ts = importlib.reload(importlib.import_module("train_splat"))
+    checkpoints = importlib.import_module("training_checkpoint")
+    write_dataset(tmp_path, W=96, H=64)
+    args = ["--model", str(tmp_path/"model"), "--images", str(tmp_path/"images"), "--iters", "6",
+            "--max-side", "64", "--crop-size", "48", "--full-res-crops", "--cap", "100"]
+    reference = tmp_path/"reference.ply"
+    ts.main([*args, "--out", str(reference)])
+    out = tmp_path/"resumed.ply"
+    args += ["--out", str(out), "--training-checkpoint", str(tmp_path/"state.pt"),
+             "--checkpoint-key", "test-recipe", "--checkpoint-every", "3"]
+    save = checkpoints.save
+    def interrupt(*values):
+        save(*values)
+        raise RuntimeError("simulated interruption")
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoints, "save", interrupt)
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            ts.main(args)
+    with pytest.raises(ValueError, match="Incompatible"):
+        ts.main([*args, "--checkpoint-key", "wrong-input"])
+    ts.main(args)
+    assert out.read_bytes() == reference.read_bytes()
+
+
 def test_checkpoint_sidecars_preserve_spz(tmp_path, monkeypatch):
     global torch
     torch = pytest.importorskip("torch")
