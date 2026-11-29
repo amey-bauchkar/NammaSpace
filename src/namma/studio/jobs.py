@@ -7,6 +7,10 @@ A run whose worker died (closed laptop, crash) is reported as "interrupted" and 
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
+from hashlib import sha256
+from datetime import datetime, timezone
+from threading import Lock
 
 import psutil
 
@@ -17,6 +21,47 @@ from namma.studio.profiles import config_sha256, get_profile
 
 QUEUE_FILE = "queued.json"      # in <run>/65_splat: start the photoreal view when the reconstruction succeeds
 FLAGS = (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def comparison_work(project, run_id):
+    key = sha256(str(project.resolve()).encode()).hexdigest()
+    return PROJECT_ROOT / "scratch" / "appearance-trials" / "jobs" / key / run_id
+
+
+def _comparison_active(work, state):
+    if state.get("status") == "running":
+        return _alive(state.get("pid"))
+    if state.get("status") != "starting":
+        return False
+    launch = work / "launch.json"
+    if launch.is_file():
+        launched = load_strict(launch)
+        if launched["request"] == state.get("request"):
+            return _alive(launched["pid"])
+    # Parent process may still be writing the child's PID.
+    return (datetime.now(timezone.utc) - timefmt.parse(state["started_at"])).total_seconds() < 30
+
+
+@contextmanager
+def _gpu_launch(store_root):
+    """Serialize the busy check and PID handoff across local Studio processes."""
+    lock_path = comparison_work(store_root, "gpu-launch.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as stream:
+        if not stream.tell():
+            stream.write(b"0")
+            stream.flush()
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise JobError("JOB-BUSY", "Another Studio job is starting.") from exc
+        yield
 
 
 class JobError(RuntimeError):
@@ -50,6 +95,7 @@ def _spawn(args, log_path):
 class JobManager:
     def __init__(self, store):
         self.store = store
+        self._splat_launch_lock = Lock()
 
     # ----------------------------------------------------------------- capture check
     def start_ingest(self, project_id, max_frames=None):
@@ -83,7 +129,12 @@ class JobManager:
     def splat_status(self, project_id, run_id):
         work = self.store.run_dir(project_id, run_id) / "65_splat"
         st = work / "status.json"
+        comparison = comparison_work(self.store.path(project_id), run_id) / "status.json"
+        if comparison.is_file() and (not st.exists() or comparison.stat().st_mtime_ns > st.stat().st_mtime_ns):
+            st = comparison
         s = load_strict(st) if st.exists() else {"status": "not_started"}
+        if st == comparison and s.get("status") in ("running", "starting") and not _comparison_active(st.parent, s):
+            s.update(status="error", error="The private comparison stopped. Run it again to resume a compatible checkpoint.")
         if s.get("status") in ("running", "starting") and s.get("pid") and not _alive(s["pid"]):
             s["status"] = "error"
             s["error"] = "The photoreal training stopped unexpectedly; start it again."
@@ -103,6 +154,10 @@ class JobManager:
             if manifest.get("depth", {}).get("available"):
                 s["native_frames"] = [c["id"] for c in manifest["coordinate_frames"]]
         s["can_queue"] = ok
+        metadata = run_d / "60_texture/splat.json"
+        s["can_compare_appearance"] = bool(ok and has_kf and metadata.is_file()
+            and (run_d / "90_package/scene/splat.spz").is_file()
+            and load_strict(metadata).get("poses") == "Polycam LiDAR scan, arkit poses")
         return s
 
     def queue_splat(self, project_id, run_id):
@@ -127,8 +182,14 @@ class JobManager:
         (self.store.run_dir(project_id, run_id) / "65_splat" / QUEUE_FILE).unlink(missing_ok=True)
         return {"queued": False}
 
-    def start_splat(self, project_id, run_id, *, native_frame=None):
+    def start_splat(self, project_id, run_id, *, native_frame=None, compare_appearance=False):
+        with self._splat_launch_lock, _gpu_launch(self.store.root):
+            return self._launch_splat(project_id, run_id, native_frame, compare_appearance)
+
+    def _launch_splat(self, project_id, run_id, native_frame, compare_appearance):
         s = self.splat_status(project_id, run_id)
+        if compare_appearance and not s.get("can_compare_appearance"):
+            raise JobError("APPEARANCE-INPUT", "This trial requires a packaged LiDAR splat with known ARKit poses.", 400)
         if s.get("status") in ("running", "starting"):
             raise JobError("SPLAT-RUNNING", "The photoreal view is already being made.")
         if native_frame is not None:
@@ -154,17 +215,31 @@ class JobManager:
                     o = load_strict(st)
                     if o.get("status") == "running" and _alive(o.get("pid")):
                         raise JobError("JOB-BUSY", "Another photoreal view is being made; wait for it to finish.")
-        work = self.store.run_dir(project_id, run_id) / "65_splat"
+        work = comparison_work(self.store.path(project_id), run_id) if compare_appearance else self.store.run_dir(project_id, run_id) / "65_splat"
         work.mkdir(parents=True, exist_ok=True)
+        import uuid
+        request = uuid.uuid4().hex
+        if compare_appearance:
+            (work/"CANCEL").unlink(missing_ok=True)
         write_json(work / "status.json", {"status": "starting", "started_at": timefmt.now_iso(), "label": "Starting",
-                                          "fraction": 0})
+                                          "fraction": 0, "comparison": compare_appearance, "request": request})
         extra = ["--native-frame", str(native_frame)] if native_frame is not None else []
-        p = _spawn(["splat", "--project-dir", str(self.store.path(project_id)), "--run", run_id, *extra],
-                   work / "worker.log")
+        if compare_appearance:
+            extra.append("--compare-appearance")
+        try:
+            p = _spawn(["splat", "--project-dir", str(self.store.path(project_id)), "--run", run_id, *extra],
+                       work / "worker.log")
+        except OSError as exc:
+            write_json(work / "status.json", {"status": "error", "error": str(exc)})
+            raise JobError("SPLAT-LAUNCH", f"Could not start the appearance worker: {exc}") from exc
+        if compare_appearance:
+            write_json(work/"launch.json", {"request": request, "pid": p.pid})
         return {"pid": p.pid}
 
     def cancel_splat(self, project_id, run_id):
         work = self.store.run_dir(project_id, run_id) / "65_splat"
+        if self.splat_status(project_id, run_id).get("comparison"):
+            work = comparison_work(self.store.path(project_id), run_id)
         work.mkdir(parents=True, exist_ok=True)
         (work / "CANCEL").write_text("cancel", encoding="utf-8")
         return {"cancel_requested": True}
@@ -175,6 +250,11 @@ class JobManager:
         for proj in self.store.list():
             for r in proj.get("runs", []):
                 d = self.store.root / proj["project_id"] / "runs" / r["run_id"]
+                trial = comparison_work(d.parent.parent, r["run_id"]) / "status.json"
+                if trial.is_file():
+                    state = load_strict(trial)
+                    if _comparison_active(trial.parent, state):
+                        return proj["project_id"], r["run_id"]
                 st = load_strict(d / "run.json") if (d / "run.json").exists() else {}
                 w = load_strict(d / "worker.json") if (d / "worker.json").exists() else {}
                 pids = [x for x in (st.get("pid"), w.get("pid")) if x]
@@ -183,6 +263,10 @@ class JobManager:
         return None
 
     def start_run(self, project_id, profile):
+        with self._splat_launch_lock, _gpu_launch(self.store.root):
+            return self._launch_run(project_id, profile)
+
+    def _launch_run(self, project_id, profile):
         d = self.store.path(project_id)
         rep = d / "capture" / "capture_report.json"
         rep_doc = load_strict(rep) if rep.exists() else None

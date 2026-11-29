@@ -723,6 +723,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self._json(200, st.jobs.splat_status(pid, rid))
                     if method == "POST":
                         return self._json(202, st.jobs.start_splat(pid, rid))
+                if sub == ["splat", "compare-appearance"] and method == "POST":
+                    return self._json(202, st.jobs.start_splat(pid, rid, compare_appearance=True))
                 if sub == ["splat", "native-baseline"] and method == "POST":
                     frame = self._body_json().get("coordinate_frame")
                     if type(frame) is not int:
