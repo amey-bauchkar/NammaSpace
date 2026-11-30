@@ -30,12 +30,12 @@ if (qrCode) {
   history.replaceState(null, '', location.pathname);
   $('code').value = qrCode;
   S.fromQr = true;
-  for (const el of document.querySelectorAll('#s-pair > :not(#pair-btn):not(#pair-msg):not(h1):not(#polycam-btn):not(#polycam-hint)')) el.hidden = true;
+  for (const el of document.querySelectorAll('.pair-card > :not(#pair-btn):not(#pair-msg):not(h1):not(#polycam-btn):not(#polycam-hint)')) el.hidden = true;
   // Polycam export is the primary route; scanning with this page is the secondary one
   $('polycam-btn').style.cssText = 'order:1;padding:28px;font-size:21px;margin-top:24px;background:#fff;color:#000;border-color:#fff';
   $('polycam-hint').style.order = 2;
   $('pair-btn').textContent = 'Or scan with this phone';
-  $('pair-btn').style.cssText = 'order:3;padding:18px;font-size:18px;margin-top:22px;background:transparent;color:#fff;border-color:rgba(255,255,255,.75)';
+  $('pair-btn').style.cssText = 'order:3;padding:18px;font-size:18px;margin-top:22px;background:transparent;color:var(--neo-dominant);border-color:var(--neo-dominant)';
   $('pair-msg').style.order = 4;
 }
 

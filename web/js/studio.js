@@ -145,7 +145,7 @@ function wirePolycamDrop() {
 }
 
 // A Polycam LiDAR scan is several files exported together: the model (.glb), the raw data (.zip with photos,
-// camera positions and LiDAR depth) and mesh_info.json / roomplan.json. Missing ones cannot be added later
+// camera positions and LiDAR depth) and roomplan.json (mesh_info.json is optional). Missing ones cannot be added later
 // without importing again, so ask before uploading an incomplete set.
 // File names inside a .zip, read from its directory at the end of the file (the photos are not loaded).
 // null = could not be read here (the server checks it anyway).
@@ -185,7 +185,6 @@ async function missingPolycamFiles(files) {
   const missing = [];
   if (!glb) missing.push('the 3D model (.glb) – without it nothing can be imported');
   if (!raw) missing.push('the raw data .zip (photos, camera positions, LiDAR depth) – no capture report, no photoreal view');
-  if (!has('mesh_info.json')) missing.push('mesh_info.json – the depth cannot be lined up with the model');
   if (!has('roomplan.json')) missing.push('roomplan.json – no walls, room size or surface coverage');
   return missing;
 }

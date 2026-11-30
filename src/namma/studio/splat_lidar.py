@@ -193,9 +193,35 @@ def prepare(project_dir, work, *, photos="corrected", poses="chosen", start="lid
 RECIPE = dict(photos="raw", poses="arkit", start="lidar", depth=True)
 
 
+def glb_from_corrected(project_dir):
+    """4x4: Polycam's corrected frame -> GLB frame. mesh_info.json's alignmentTransform; without that file it is
+    ESTIMATED by lining the LiDAR points up with the original .glb (turn about vertical, then ICP)."""
+    d = Path(project_dir)
+    info = pr.load_sidecars(d / "capture" / "originals")["mesh_info"]
+    if info is not None:
+        return pr.glb_from_camera(info)
+    from namma.studio import mesh_import as mi
+    from namma.studio.splat_align import align_points_to_mesh
+    from namma.studio.splat_claude import MIN_WITHIN_5CM
+    from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2
+    zp = rpt.find_raw_zip(d)
+    glb = rpt.find_model(d / "capture" / "originals", zp)       # a .glb, or the GLTF export .zip
+    if glb is None:
+        raise FileNotFoundError("no mesh_info.json and no .glb to line the scan up with")
+    with pr.PolycamExport(zp) as ex:
+        ids = ex.ids[::max(1, len(ex.ids) // 100)]              # ~100 photos spread over the scan are enough
+        P, _ = lidar_cloud(ex, {k: ex.pose(k) for k in ids}, ids, voxel=0.03)
+    # shortcut: a near-symmetric room can fit equally well turned round; mesh_info.json settles that when present
+    T, fit = align_points_to_mesh(P, mi.read_glb_bytes(glb)[0], samples_per_m2=ALIGN_SAMPLES_PER_M2, robust=True)
+    if fit["within_5cm"] < MIN_WITHIN_5CM:                       # fail now, not after hours of training
+        raise FileNotFoundError(f"no mesh_info.json, and the LiDAR depth could not be lined up with the .glb "
+                                f"(only {fit['within_5cm']:.0%} within 5 cm)")
+    return T
+
+
 def glb_from_poses(project_dir, poses, *, cancel_file=None, progress=None):
     """4x4 placing the frame of `poses` in Polycam's GLB frame (= the imported model's lod0.glb frame).
-    corrected: mesh_info's alignmentTransform; chosen: Phase 2's re-fitted transform (runs Phase 2 if needed);
+    corrected: glb_from_corrected(); chosen: Phase 2's re-fitted transform (runs Phase 2 if needed);
     arkit: alignmentTransform @ the similarity from the phone's raw tracking to Polycam's corrected frame."""
     d = Path(project_dir)
     if poses == "chosen":
@@ -204,10 +230,8 @@ def glb_from_poses(project_dir, poses, *, cancel_file=None, progress=None):
             (progress or (lambda *_: None))("Refining the camera positions (COLMAP, judged by the LiDAR depth)", 0.0)
             refine(d, cancel_file=cancel_file, progress=progress)
         T = load_poses(d).get("glb_from_frame")
-        if T is None:
-            raise FileNotFoundError("no mesh_info.json with this scan")
-        return T
-    M = pr.glb_from_camera(pr.load_sidecars(d / "capture" / "originals").get("mesh_info"))
+        return T if T is not None else glb_from_corrected(d)   # the chosen poses are in the corrected frame
+    M = glb_from_corrected(d)
     if poses == "corrected":
         return M
     if poses == "arkit":
@@ -380,7 +404,10 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
                                 progress=lambda lbl, f: progress(lbl, 0.01 + 0.09 * f))
             recipe["poses"] = poses_src
     except (FileNotFoundError, pr.PolycamFormatError) as e:
-        raise SplatError(f"{e}. Import the scan again with all its files (.glb, raw .zip, mesh_info.json).") from e
+        raise SplatError(f"{e}. Import the scan again with all its files (.glb, raw .zip).") from e
+
+    placed = ("Polycam's alignment transform" if (pdir / "capture" / "originals" / "mesh_info.json").exists()
+              else "an alignment estimated from the LiDAR depth and the .glb (no mesh_info.json)")
 
     # 2. inputs
     progress("Preparing photos, LiDAR depth and start points", 0.10)
@@ -451,7 +478,7 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
         "fit": fit, "created_at": timefmt.now_iso(), "poses": f"Polycam LiDAR scan, {poses_src} poses",
         "method": (f"3D Gaussian splat (gsplat, {'dense LiDAR start' if dense else 'MCMC'}, {train['iters']} steps, pose and colour correction"
                    f"{', LiDAR depth guide' if RECIPE['depth'] else ''}, LiDAR start points) from {prep['train']} "
-                   f"Polycam {RECIPE['photos']} keyframes; placed on the model with Polycam's alignment transform, "
+                   f"Polycam {RECIPE['photos']} keyframes; placed on the model with {placed}, "
                    "checked by ICP"),
         "inputs": {k: v for k, v in prep.items() if k != "glb_from_frame"}, "training": train})
     for sub in ("images", "depth"):                              # copies of the export; the zip stays the source

@@ -817,3 +817,12 @@ Full room trained from both passes (2.56 M splats, 80k steps) and packaged as pr
 Final test (opened once, 120 views): colour-fitted PSNR 20.94, LPIPS 0.471. Python 565 passed, 20 skipped; web 44
 passed, 8 skipped; trainer tests with PyTorch 12 passed, 1 not runnable. Full report:
 HP_OMEN_RECONSTRUCTION_AND_FIDELITY_REPORT.md. Blocker: the laptop's hardware is untested after two hard resets.
+
+## mesh_info.json optional for the photoreal view (2026-11-29, branch hp-omen/gpu-fidelity, uncommitted)
+
+Without mesh_info.json the corrected-frame -> GLB transform is estimated from the LiDAR depth and the original GLB
+(labelled as estimated in splat.json); the Studio import dialog no longer lists the file. With the file: unchanged.
+Targeted tests (splat_lidar, splat, polycam bridge/report/exports): 44 passed, 3 skipped; full suite not run.
+Real scan 3d-scan-2026-11-29 (file hidden in memory only, CPU, 92 s incl. both calls): estimate differs from Polycam's
+transform by 0.25 degrees and 1.4 cm at the origin. Not run: GPU training end to end, browser check of the dialog.
+Limit: a near-symmetric room could be placed turned round. Machine: RTX 5060 Laptop GPU (not used).

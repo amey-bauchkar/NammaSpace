@@ -76,6 +76,25 @@ def test_placement_of_arkit_frame(tmp_path):
     assert np.allclose(sl.glb_from_poses(d, "corrected"), M)
 
 
+def test_placement_without_mesh_info_is_estimated_from_the_glb(tmp_path, monkeypatch):
+    import pytest
+    from namma.studio import mesh_import, splat_align
+    d = _project(tmp_path)
+    with pytest.raises(FileNotFoundError, match="no .glb"):
+        sl.glb_from_poses(d, "corrected")
+    (d / "capture" / "originals" / "model.glb").write_bytes(b"glb")
+    monkeypatch.setattr(mesh_import, "read_glb_bytes", lambda p: (b"glb", None))
+    M = np.eye(4)
+    M[:3, 3] = [1.0, 0, 2.0]
+    fit = {"within_5cm": 0.9}
+    monkeypatch.setattr(splat_align, "align_points_to_mesh", lambda P, glb, **kw: (M, fit))
+    assert np.allclose(sl.glb_from_poses(d, "corrected"), M)
+    assert np.allclose(sl.glb_from_poses(d, "arkit")[:3, 3], [0.99, 0, 2.0], atol=1e-6)
+    fit["within_5cm"] = 0.0
+    with pytest.raises(FileNotFoundError, match="could not be lined up"):
+        sl.glb_from_poses(d, "corrected")
+
+
 def test_start_cloud_is_thinned_to_one_point_per_voxel(tmp_path):
     from namma.capture import polycam_raw as pr
     d = _project(tmp_path)
