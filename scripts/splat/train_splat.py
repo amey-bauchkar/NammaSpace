@@ -673,11 +673,14 @@ def main(argv=None):
         if test and a.eval_every and (step + 1) % a.eval_every == 0 and step + 1 < a.iters:
             agg, _ = evaluate(params, test, dev, min(step // 1000, a.sh_degree), 0)
             print(f"eval step {step + 1} heldout colour PSNR {agg['colour']:.3f} {time.time() - t0:.0f}s", flush=True)
+        if dev == "cuda" and step % 500 == 0:          # keep the card's reserved memory near what is in use
+            torch.cuda.empty_cache()
         if step % 250 == 0 or step == a.iters - 1:
             sz = torch.exp(params["scales"]).max(1).values
             print(f"step {step + 1}/{a.iters} loss {float(loss):.4f} psnr {psnr_of(out, gt):.2f} splats "
                   f"{len(params['means'])} size p50/p99/max {float(sz.median()):.3f}/{float(sz.quantile(0.99)):.3f}/"
-                  f"{float(sz.max()):.2f} gpu {(torch.cuda.max_memory_allocated() if dev == 'cuda' else 0) / 2**30:.2f} GB {time.time() - t0:.0f}s",
+                  f"{float(sz.max()):.2f} gpu {(torch.cuda.max_memory_allocated() if dev == 'cuda' else 0) / 2**30:.2f} GB "
+                  f"(reserved {(torch.cuda.memory_reserved() if dev == 'cuda' else 0) / 2**30:.2f}) {time.time() - t0:.0f}s",
                   flush=True)
         if a.training_checkpoint and (step+1) % (a.checkpoint_every or 4000) == 0:
             training_checkpoint.save(a.training_checkpoint, a.checkpoint_key, step+1, params, opts, sched,

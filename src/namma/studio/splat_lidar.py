@@ -184,6 +184,7 @@ def prepare(project_dir, work, *, photos="corrected", poses="chosen", start="lid
         (work / "holdout.txt").write_text("\n".join(f"{k}.jpg" for k in held) + "\n", encoding="utf-8")
     return {"photos": photos, "poses": "explicit" if isinstance(poses, dict) else poses, "start": start, "depth": depth, "keyframes": len(ids),
             "train": len(train), "held_out": len(held), "start_points": int(len(Ps)),
+            "capture_positions": [[round(float(v), 3) for v in P[k][:3, 3]] for k in ids],
             "glb_from_frame": (doc["glb_from_frame"].tolist() if doc is not None and poses == "chosen"
                                and doc.get("glb_from_frame") is not None else None)}
 
@@ -514,7 +515,9 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
                    f"{', LiDAR depth guide' if RECIPE['depth'] else ''}, LiDAR start points) from {prep['train']} "
                    f"Polycam {RECIPE['photos']} keyframes; placed on the model with {placed}, "
                    "checked by ICP"),
-        "inputs": {k: v for k, v in prep.items() if k != "glb_from_frame"}, "training": train})
+        "capture_positions": prep["capture_positions"],
+        "inputs": {k: v for k, v in prep.items() if k not in ("glb_from_frame", "capture_positions")},
+        "training": train})
     for sub in ("images", "depth"):                              # copies of the export; the zip stays the source
         shutil.rmtree(lidar_in / sub, ignore_errors=True)
     ctx = RunContext(pdir, run_id, cfg)

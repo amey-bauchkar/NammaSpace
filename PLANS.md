@@ -1148,3 +1148,14 @@ RECONSTRUCTION_FIXES_AND_EXPERIMENTS,FINAL_FULL_DETAIL_QUALITY_REPORT}.md; state
 PromptDA (2026-11-30, after approval): deps in tools/promptda/deps, genuine GPU inference on 724 room photos (714 passed
 the LiDAR check); as the depth guide it made no measurable difference (21.71 dB / LPIPS 0.458 vs LiDAR 21.81 / 0.457,
 8k steps). Kept opt-in: scripts/depth/promptda_frames.py.
+
+## Walk limit near photo spots (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+Photoreal close-ups fall apart far from where photos were taken (research report, reports/). Packages now carry
+appearance.splat.capture_xz (photo positions on the floor plan, one per 10 cm cell; from splat.json
+capture_positions in Studio's LiDAR route, or replace_splat.py --capture-poses). In walk mode with the photoreal view
+shown the camera stays within 0.4 x eye height (0.64 m here) of a photo spot; it may walk back in from outside; fly
+mode and the mesh view are free. v3 package updated in place (backup runs/jana/v3_scene_package.before_walk_limit.json):
+441 spots, 569 of 9191 walkable cells (6 %) now out of reach. Browser: limit stops 0.637 m from the nearest spot, mesh
+toggle lifts it, viewer self-test 10/10. Tests: web 45 passed, 8 skipped (no built site); Python test_capture_area
+passed (2 plyfile tests skipped in system Python). Full Python suite not re-run.

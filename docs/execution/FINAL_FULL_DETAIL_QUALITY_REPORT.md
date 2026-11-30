@@ -120,3 +120,20 @@ By eye from identical walking viewpoints v3 is close to v2: cleaner in places, a
 camera passed very close to (present in the trained PLY, not caused by the export). Studio: loads with no errors,
 0.94 s, 30 fps in the hidden pane (v2 23-28, old 20). The final-test set was already used for v2 and is retired, so
 v3 has development numbers only. The v3 recipe is now the default in reconstruct_multipass.py and Studio's route.
+
+## v4 test (rejected)
+
+v3 recipe + flat discs aligned to LiDAR normals (`--flat-reg 3 --normal-reg 1.0`) + free-space carving, 40k steps,
+cap 2.5 M (1.89 M final): dev LPIPS colour fit 0.331 vs v3 0.324, sharpness 0.73 vs 0.75. Close-ups mixed: some walls
+and ceilings slightly cleaner, the dining ceiling light grows shards. The 8k-step gain (0.417 vs 0.431) did not hold at
+40k steps. v3 remains the best model; the options stay opt-in. Watchdog stops during these runs came from another
+GPU user (PyTorch reserved <= 4.9 GB while the card read 7.5 GB); runs now resume automatically from checkpoints.
+
+## Research follow-up (2026-11-30 evening)
+
+Research report: `reports/Indoor splat novel view quality.md` (notes in `research_notes/`). Tried its cheapest fix:
+Mip-Splatting 3D size floor baked into v3 (no retraining; floor from 640 px focal: median 0.81 mm; from 1024 px:
+0.51 mm). Dev LPIPS 0.352 / 0.340 vs v3 0.324; close-ups unchanged by eye. The close-up smears are centimetre-scale
+under-constrained surfaces, not sub-pixel aliasing, so the floor has nothing to fix here. Not adopted (script kept
+privately at runs/jana/size_floor.py). Spark's defaults (blurAmount 0.3, preBlur 0) already match antialiased training.
+The report's "check the SPZ for shards" was already answered: the shards appear in renders of the trained PLY.
