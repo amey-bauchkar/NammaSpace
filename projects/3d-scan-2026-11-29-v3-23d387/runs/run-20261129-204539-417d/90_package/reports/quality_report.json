@@ -1,0 +1,88 @@
+{
+ "verdict": "usable_with_warnings",
+ "warnings": [
+  {
+   "code": "IMPORTED-MESH",
+   "severity": "warning",
+   "message": "Geometry and textures were made by 3D Scan, not by Namma Space; Namma Space only measured them. Holes, merged furniture and texture seams are the app's."
+  },
+  {
+   "code": "EYE-HEIGHT-ASSUMED",
+   "severity": "info",
+   "message": "Walking eye height is an assumed 1.6 m (the export has no camera heights)."
+  },
+  {
+   "code": "NO-PHOTO-VIEWPOINTS",
+   "severity": "info",
+   "message": "The export has no photo positions, so 'jump to photo viewpoint' is unavailable."
+  }
+ ],
+ "facts": {
+  "source": "imported_mesh",
+  "app": "3D Scan",
+  "device": "iPhone 17 Pro Max",
+  "file": "jana_1.zip",
+  "glb": "29_11_2026.glb",
+  "mesh_faces": 368621,
+  "mesh_vertices": 224773,
+  "textures": [
+   [
+    4096,
+    4096
+   ],
+   [
+    4096,
+    4096
+   ],
+   [
+    4096,
+    4096
+   ],
+   [
+    4096,
+    3424
+   ]
+  ],
+  "surface_area_m2": 385.43,
+  "extent_m_p1_p99": [
+   9.401,
+   2.703,
+   8.038
+  ],
+  "floor_detected": true,
+  "floor_coverage": 0.7199,
+  "scale_status": "device_tracking",
+  "fragments_removed": 353,
+  "fragments_removed_area_m2": 7.145,
+  "lods": 2,
+  "model_health": {
+   "mesh_before_repair": {
+    "triangles": 296599,
+    "degenerate_faces": 36,
+    "non_manifold_edges": 2,
+    "boundary_edges": 6463,
+    "flipped_edge_share": 0.0,
+    "holes": 260,
+    "largest_hole_perimeter_m": 17.094,
+    "large_holes": 3,
+    "hole_perimeter_total_m": 211.707,
+    "open_boundary_m": 0.033
+   },
+   "mesh": {
+    "triangles": 368621,
+    "degenerate_faces": 44,
+    "non_manifold_edges": 32,
+    "boundary_edges": 3599,
+    "flipped_edge_share": 0.0042,
+    "holes": 40,
+    "largest_hole_perimeter_m": 35.214,
+    "large_holes": 7,
+    "hole_perimeter_total_m": 187.274,
+    "open_boundary_m": 0.033
+   },
+   "error": "ValueError: Both input arrays must be (arrays of) 3-dimensional vectors, but they are 2 and 2 dimensional instead."
+  }
+ },
+ "thresholds": {},
+ "created_at": "2026-11-29T20:45:44+05:30"
+}

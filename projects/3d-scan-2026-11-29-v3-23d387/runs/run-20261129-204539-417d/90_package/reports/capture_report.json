@@ -1,0 +1,62 @@
+{
+ "status": "blocked",
+ "mode": "polycam_lidar",
+ "errors": [
+  {
+   "code": "POLYCAM-CHECK-GLB_FIT",
+   "severity": "error",
+   "message": "LiDAR depth does not sit on the 3D model (53% within 2 cm): mesh_info.json may not belong to this export."
+  }
+ ],
+ "warnings": [
+  {
+   "code": "POLYCAM-PHOTOS-FEW",
+   "severity": "warning",
+   "message": "181 of 802 photos: few tracking features.",
+   "images": [
+    "160170621228",
+    "160171270976",
+    "160172070665",
+    "160173020296",
+    "160174419752",
+    "160175119479",
+    "160175869187",
+    "160176768837",
+    "160177968369",
+    "160178784717",
+    "160179617726",
+    "160180967199"
+   ]
+  },
+  {
+   "code": "POLYCAM-PHOTOS-TRACKING",
+   "severity": "warning",
+   "message": "172 of 802 photos: tracking limited.",
+   "images": [
+    "160181866847",
+    "160182666535",
+    "160182916437",
+    "160317346498",
+    "160331690762",
+    "160332723682",
+    "160333823241",
+    "160334756201",
+    "160335522561",
+    "160336172301",
+    "160362195198",
+    "160398097420"
+   ]
+  },
+  {
+   "code": "POLYCAM-DIM",
+   "severity": "warning",
+   "message": "Dim light: 79% of photos at high ISO (median 2997). Switch on all lights - sharper photos, better colour."
+  }
+ ],
+ "stats": {
+  "inputs_accepted": 802,
+  "mode": "polycam_lidar",
+  "flagged": 303
+ },
+ "generated_at": "2026-11-29T20:45:49"
+}

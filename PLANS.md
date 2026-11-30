@@ -1250,3 +1250,9 @@ of the published site, Set scale. v2 and v3 still hold the old splat in 60_textu
 
 No conflicts. Python 601 passed, 26 skipped; web 45 passed, 8 skipped (no built site). v3c publish retested on a copy
 with the merged package builder: same splat and walk limit. Not run: browser checks, GPU training. No blockers.
+
+## v3 home model published to the repository (2026-11-30)
+
+At the user's request, with confirmation that the repository is public and the household agrees:
+projects/3d-scan-2026-11-29-v3-23d387 viewer package only (scene via LFS). No raw photos, training logs or 60_texture,
+so "Publish / export" and "Set scale" do not work from a clone. No code changed; no tests run; package hashes checked.

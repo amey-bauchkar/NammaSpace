@@ -1,0 +1,16 @@
+{
+ "project_id": "3d-scan-2026-11-29-v3-23d387",
+ "title": "3D scan 2026-11-29 - v3 (denoised training)",
+ "created_at": "2026-11-29T20:45:39+05:30",
+ "notices": [
+  "3D scan (iPhone 17 Pro Max, LiDAR)"
+ ],
+ "runs": [
+  {
+   "run_id": "run-20261129-204539-417d",
+   "profile": "import",
+   "created_at": "2026-11-29T20:45:39+05:30",
+   "config_sha256": "75d3932ff53d08167af230003f2f8026783dea273ef2f577d55c1258febcf278"
+  }
+ ]
+}
