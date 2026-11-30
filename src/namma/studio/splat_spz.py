@@ -6,7 +6,7 @@
 SPZ (gzip of): header {magic "NGSP", version 2, count, sh degree, fractional bits, flags (1 = trained antialiased),
 reserved}, then per field for all splats: positions (24-bit fixed point), alphas (u8), colours (u8, sh0 * 0.15 + 0.5),
 scales (u8, (log + 10) * 16), rotations (u8 x 3: quaternion x, y, z with w >= 0), spherical harmonics (u8, coefficient
-by coefficient, rgb inside; degree 1 to 5 bits, higher to 4 bits). Spark (the viewer's renderer) reads it.
+by coefficient, rgb inside; full 8 bits unless sh_bits says otherwise). Spark (the viewer's renderer) reads it.
 """
 import gzip
 import struct
@@ -37,7 +37,7 @@ def _quantize_sh(v, bits):
 
 
 def ply_to_spz(ply_path, spz_path, *, max_sh=3, fractional_bits=12, min_opacity=0.0, keep_box=None,
-               antialiased=True):
+               antialiased=True, sh_bits=(8, 8)):
     """-> stats {splats_in, splats_out, removed_low_opacity, removed_outside, bytes}."""
     f = _ply_fields(ply_path)
     n0 = len(f["x"])
@@ -74,8 +74,10 @@ def ply_to_spz(ply_path, spz_path, *, max_sh=3, fractional_bits=12, min_opacity=
         # .ply f_rest is channel-major (all red coefficients, then green, then blue); SPZ is coefficient-major
         rest = np.stack([np.c_[[f[f"f_rest_{c * have + j}"] for j in range(k)]].T for c in range(3)], axis=2)[idx]
         sh = np.empty_like(rest, dtype=np.uint8)
-        sh[:, :3] = _quantize_sh(rest[:, :3], 5)
-        sh[:, 3:] = _quantize_sh(rest[:, 3:], 4)
+        # SPZ stores each coefficient as a byte; rounding further (Niantic's 5 / 4 bits) only helps gzip. Measured on
+        # the 2026-11-29 room: 4/5 bits cost 0.3 dB and 0.017 LPIPS on held-out photos, 8 bits cost nothing.
+        sh[:, :3] = _quantize_sh(rest[:, :3], sh_bits[0])
+        sh[:, 3:] = _quantize_sh(rest[:, 3:], sh_bits[1])
         parts.append(sh.tobytes())
     data = gzip.compress(b"".join(parts), compresslevel=9, mtime=0)
     with open(spz_path, "wb") as fh:

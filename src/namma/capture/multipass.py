@@ -425,7 +425,10 @@ def bundle(passes, poses, db, images, work, *, progress=print):
               read_images_txt(work / "ba2_txt" / "images.txt").items()}
     keys = [n for n in solved if n in poses]
     s, R, t, res = pp.similarity(np.array([solved[n][:3, 3] for n in keys]), np.array([poses[n][:3, 3] for n in keys]))
-    if not 0.97 < s < 1.03:
+    # BA has no metric anchor, so its scale can drift; the similarity above puts it back on the LiDAR-metric graph.
+    # 2026-11-30 room: BA drifted to 0.90, and the rescaled BA still beat the graph on held-out photos (LPIPS 0.457 vs
+    # 0.486, same 8k-step training). Only a gross change means BA collapsed.
+    if not 0.8 < s < 1.25:
         raise ValueError(f"bundle adjustment changed the metric scale by {s:.3f}")
     stats.update(scale_to_pose_graph=round(float(s), 5), centre_change_m_p50_p90=[
         round(float(np.percentile(res, q)), 4) for q in (50, 90)])

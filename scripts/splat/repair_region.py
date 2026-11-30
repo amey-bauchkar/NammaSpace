@@ -181,6 +181,8 @@ def main(argv=None):
     ap.add_argument("--pose-steps", type=int, default=40)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--min-share", type=float, default=0.10, help="least share of a photo's window the box must own")
+    ap.add_argument("--check-from-train", type=int, default=0, help="also judge with every N-th training photo of the "
+                    "box, left out of the repair (0 = only --check photos)")
     ap.add_argument("--seed-voxel", type=float, default=0.012, help="add LiDAR start points at this spacing (m); 0 = none")
     ap.add_argument("--pose-lr", type=float, default=0.0, help="keep refining each training camera; 0 = off")
     a = ap.parse_args(argv)
@@ -210,7 +212,8 @@ def main(argv=None):
     if {v["name"] for v in train} & {v["name"] for v in check}:
         raise SystemExit("check photos must not be training photos")
     print(f"{int(inside.sum())} splats in the box, {len(train)} training and {len(check)} check photos", flush=True)
-    if len(train) < 20 or len(check) < 8:
+    lent = len(train) // a.check_from_train if a.check_from_train else 0
+    if len(train) - lent < 20 or len(check) + lent < 8:
         raise SystemExit("not enough photos of this box: rescan it rather than repair it")
     for v in train + check:
         fit_camera(base, v, degree, a.pose_steps)
@@ -218,6 +221,14 @@ def main(argv=None):
     print(f"cameras fitted {time.time() - started:.0f}s", flush=True)
     # only photos where the box owns a real part of the picture can train it or judge it
     train, check = ([v for v in views if v["mask"].float().mean() >= a.min_share] for views in (train, check))
+    if a.check_from_train:
+        # Every N-th training photo of the box is left out of the repair and judges it too. The input splat trained on
+        # these photos, so they favour it: a repair must beat a model that memorised them (biased toward rejection).
+        borrowed = train[a.check_from_train // 2::a.check_from_train]
+        taken = {id(v) for v in borrowed}
+        train = [v for v in train if id(v) not in taken]
+        check = check + borrowed
+        print(f"{len(borrowed)} training photos left out of the repair to judge it", flush=True)
     print(f"box fills at least {a.min_share:.0%} of the window in {len(train)} training and {len(check)} check photos",
           flush=True)
     if len(train) < 20 or len(check) < 8:

@@ -1123,3 +1123,11 @@ methods kept; main's and ours each declared --checkpoint-every, now declared onc
 44 passed, 8 skipped; trainer + gate tests in the splat env 11 passed; GPU kill-and-resume passed for both methods; lab
 walkthrough loaded with no console errors. Not run: main's appearance comparison and ceiling-detection jobs; the other
 laptop's reported results (their data is not on this machine). Machine: HP OMEN, RTX 5060 Laptop GPU.
+
+## Flat ceiling layer on two lab models (2026-11-30, HP Omen, RTX 5060 Laptop)
+
+Same-pose before/after at walking height (start, wall join, along a wall, under a light, middle of room), headless
+Chrome, no exceptions. Lab full room and Scan 1 joined: 0.0-4.8 % of the screenshot changed (threshold 8 levels).
+The mottled ceiling stays (the layer sits above the splats). Scan 1 joined under a light: the layer cuts jagged streaks
+into the lamp. Layer left unchanged, off by default. Images (private): scratch/ceiling-review-hp2/. Not checked: NYC
+(not on this machine), stacked floors, atria, windows, visual sign-off by the user. No tests run (no code changed).

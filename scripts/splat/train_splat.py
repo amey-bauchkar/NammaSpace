@@ -575,19 +575,31 @@ def main(argv=None):
                 params["scales"].data.clamp_(max=math.log(a.max_splat_scale))
         if own_ckpt and (step + 1) % a.checkpoint_every == 0 and step + 1 < a.iters:
             ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+            # Saving GPU tensors directly raised the allocator peak by 1.2 GB (3.9 -> 5.1 GB, 2.6 M splats, 2026-11-30)
+            # and the card to 7.0-7.45 GB: copy to CPU first, one tensor at a time.
+            def cpu(x):
+                if torch.is_tensor(x):
+                    return x.detach().cpu()
+                if isinstance(x, dict):
+                    return {k: cpu(v) for k, v in x.items()}
+                if isinstance(x, (list, tuple)):
+                    return type(x)(cpu(v) for v in x)
+                return x
             tmp = ckpt_path.with_suffix(".ckpt.tmp")
             with open(tmp, "wb") as stream:
-                torch.save({"step": step + 1, "args": {k: v for k, v in vars(a).items() if k != "checkpoint_every"},
+                torch.save(cpu({"step": step + 1, "args": {k: v for k, v in vars(a).items() if k != "checkpoint_every"},
                             "names": [v["name"] for v in views], "params": {k: v.detach() for k, v in params.items()},
                             "optimisers": [o.state_dict() for o in every_opt()], "scheduler": sched.state_dict(),
                             "strategy_state": state, "pose_d": pose_d.detach(), "app": app.detach(),
                             "grids": None if grids is None else grids.detach(), "order": order,
                             "elapsed": time.time() - t0, "python_rng": random.getstate(),
                             "torch_rng": torch.get_rng_state(),
-                            "cuda_rng": torch.cuda.get_rng_state() if dev == "cuda" else None}, stream)
+                            "cuda_rng": torch.cuda.get_rng_state() if dev == "cuda" else None}), stream)
                 stream.flush()
                 os.fsync(stream.fileno())                     # a power cut must not leave an empty file
             os.replace(tmp, ckpt_path)                        # the previous checkpoint stays until this one is whole
+            if dev == "cuda":
+                torch.cuda.empty_cache()
         if test and a.eval_every and (step + 1) % a.eval_every == 0 and step + 1 < a.iters:
             agg, _ = evaluate(params, test, dev, min(step // 1000, a.sh_degree), 0)
             print(f"eval step {step + 1} heldout colour PSNR {agg['colour']:.3f} {time.time() - t0:.0f}s", flush=True)

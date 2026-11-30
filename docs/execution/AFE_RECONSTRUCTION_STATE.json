@@ -1,0 +1,36 @@
+{
+  "updated": "2026-11-30T06:25+05:30",
+  "branch": "merge/main-into-gpu-fidelity",
+  "base_commit": "cba77f7",
+  "hardware": "HP OMEN 16, NVIDIA GeForce RTX 5060 Laptop GPU 8 GB (the brief says RTX 5050; nvidia-smi reports 5060), Windows 11",
+  "gpu_runtime": "tools/splat-env: torch 2.7.1+cu128, gsplat 1.5.3 built from source; genuine forward + backward + optimisation on this GPU (repair_region runs 2026-11-30, resume tests)",
+  "room": {
+    "project": "projects/3d-scan-2026-11-29-20-45-20261129-23d387",
+    "old_run": "run-20261129-204539-417d",
+    "inputs": "capture/originals/jana_2.zip (Polycam raw data, 802 keyframes 1024x768, LiDAR 256x192 + confidence, anchor_updates); jana_3.zip (Images export, same 802 keyframes, mesh_info.json); jana_1.zip (GLB mesh)",
+    "recording": "scratch/latest-room-frames (150 frames 1918x1026, extracted from WhatsAppVideo2026-11-30at5.33.09AM-ezgif-split.zip)",
+    "split": "runs/jana/splits.json sha256 44df9063a7b114d1f4fa127b8a5bb963b86ca0508604379287680ed7193c6ad3 (train 724, dev 39, final_test 39; final_test sealed)"
+  },
+  "models": {
+    "LPIPS": "installed (lpips 0.1.4, AlexNet); genuine GPU inference; used by eval_cameras, repair_region, afe_run",
+    "ALIKED+LightGlue": "COLMAP 4.2.1 ONNX models; genuine GPU inference; used by namma.capture.multipass (pose solve)",
+    "DISK": "not in COLMAP 4.2.1; Python lightglue package not installed; not required (ALIKED path works)",
+    "PromptDA Small": "source cloned to tools/promptda/source (commit 9161547, Apache-2.0); checkpoint tools/promptda/weights/model.ckpt sha256 51b99fef... matches the pinned SMALL_SHA256; inference BLOCKED: installing its two import deps (huggingface_hub, termcolor) into an isolated folder was refused by the permission check",
+    "VGGT-1B-Commercial": "BLOCKED: gated Hugging Face repository; no Hugging Face login on this machine; the user must sign in and accept Meta's terms",
+    "AnchorSplat 1x/20x": "BLOCKED: adapter scripts/afe/anchorsplat_arm.py exists; needs a separate Linux env (Python 3.8, torch 2.1.2+cu118, spconv, Pointcept); torch 2.1/cu118 has no kernels for this GPU (sm_120 needs CUDA 12.8+)",
+    "DINOv2": "not installed; optional; LPIPS spatial maps serve detection"
+  },
+  "afe": {
+    "before": "library modules (detect, observability, two_store, edge_support, integrity, versions, controller) and separate scripts; no orchestrator; not called from Studio or any reconstruction route; controller.decision consumes externally supplied metrics",
+    "added": "scripts/splat/afe_run.py: detection -> localisation -> observability -> regional repair (repair_region.py) -> measured gate on held-out photos + outside-region byte check -> accept or roll back, ledger.json"
+  },
+  "experiments": {
+    "old_model_dev": {
+      "ply": "PSNR as given 19.90, colour-fit 23.03, pose-fit 27.01; LPIPS cf 0.378, pose 0.356; sharpness 0.558",
+      "spz": "colour-fit 22.72, pose-fit 26.20; LPIPS cf 0.395, pose 0.376; sharpness 0.539",
+      "note": "old model trained on all 802 photos including these dev photos (biased in its favour)"
+    }
+  },
+  "active_processes": "runs/jana/mp: reconstruct_multipass.py pose solve (matching)",
+  "next_action": "finish pose solve; train new model on runs/jana/mp/train; place dev photos; compare"
+}
