@@ -20,6 +20,18 @@ def test_holdout_is_every_eighth():
     assert sl.holdout_ids(IDS, 0) == []
 
 
+def test_unrecognized_confidence_does_not_qualify_for_lidar_training(tmp_path):
+    import pytest
+    from namma.capture import polycam_raw as pr
+
+    with pr.PolycamExport(write_export(tmp_path / "supported.zip")) as ex:
+        assert sl._has_supported_confidence(ex)
+    with pr.PolycamExport(write_export(tmp_path / "unrecognized.zip", conf_value=180)) as ex:
+        assert not sl._has_supported_confidence(ex)
+        with pytest.raises(pr.UnsupportedConfidenceError):
+            ex.raw_depth(ex.ids[0])
+
+
 def test_prepare_writes_trainer_inputs(tmp_path):
     d = _project(tmp_path)
     w = tmp_path / "work"

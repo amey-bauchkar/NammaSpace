@@ -66,7 +66,9 @@ def test_page_is_served_and_only_whitelisted_files(phone):
     port, *_ = phone
     st, body = req(port, "GET", "/")
     assert st == 200 and b"Namma Space Capture" in body
-    assert req(port, "GET", "/js/captureLogic.js")[0] == 200
+    # app.css imports the component rules and their theme tokens on the phone listener.
+    for p in ("/app.css", "/css/neobrutalism.css", "/css/tokens.css", "/js/captureLogic.js", "/logo.png"):
+        assert req(port, "GET", p)[0] == 200, p
     for p in ("/studio.html", "/viewer.html", "/files/x/project.json", "/api/projects", "/../src/namma/__init__.py"):
         assert req(port, "GET", p)[0] == 404, p
     assert req(port, "GET", "/", host="evil.example")[0] == 403        # DNS-rebinding guard

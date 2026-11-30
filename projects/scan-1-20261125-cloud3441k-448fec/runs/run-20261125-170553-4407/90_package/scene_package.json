@@ -66,12 +66,12 @@
    }
   ],
   "splat": {
-   "path": "scene/splat.spz",
+   "path": "scene/splat-room-completion-ly40xm0_.spz",
    "format": "spz",
-   "bytes": 59183350,
-   "sha256": "0fddf97bb537b5f1baeeaebea9e0c563bdef8c86b846448c6b979ce94707bf3f",
-   "splats": 3441006,
-   "method": "3D Gaussian splat (gsplat, MCMC, 24000 steps) trained on a cloud GPU",
+   "bytes": 63261476,
+   "sha256": "aeedf0f5bb0005f98e35b57545151dd7004ea1ce91265b7843b678db9b94e876",
+   "splats": 3551405,
+   "method": "Photo-trained 3D Gaussians with LiDAR-supported samples and estimated gap fills",
    "to_model": {
     "matrix_row_major": [
      -0.12368895317870099,
@@ -278,9 +278,15 @@
        }
       ],
       "limitation": "Fit residuals against sampled imported mesh, not independent accuracy. Grid cells are not identified rooms. Unsampled areas and baked-in repairs are unknown. Scene units depend on imported scale; distances include mesh sampling error."
-     }
+     },
+     "source_splats": 3424607,
+     "measured_gap_splats": 3717,
+     "inferred_gap_splats": 123081,
+     "removed_floaters": 16412,
+     "shortened_splats": 4545
     }
-   }
+   },
+   "shown_by_default": true
   }
  },
  "eye_height_units": 1.6,
@@ -373,14 +379,14 @@
    "bytes": 37165448
   },
   {
-   "path": "scene/splat.spz",
-   "sha256": "0fddf97bb537b5f1baeeaebea9e0c563bdef8c86b846448c6b979ce94707bf3f",
-   "bytes": 59183350
-  },
-  {
    "path": "views/cameras.json",
    "sha256": "ab2013851c2ebd8167e6dd93cb141c9b1a1984d6ebcc9e3fd3a0db8f89dac731",
    "bytes": 19
+  },
+  {
+   "path": "scene/splat-room-completion-ly40xm0_.spz",
+   "sha256": "aeedf0f5bb0005f98e35b57545151dd7004ea1ce91265b7843b678db9b94e876",
+   "bytes": 63261476
   }
  ]
 }

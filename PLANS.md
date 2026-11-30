@@ -1,5 +1,24 @@
 # Fidelity programme execution
 
+## Studio photoreal recovery for unsupported depth confidence — 30 November 2026
+
+The strict depth reader still rejects unfamiliar confidence values. Studio can
+recover from this by matching photographed features to the imported mesh.
+When multiple views agree, training uses fixed points on that mesh and leaves
+the supplied depth out. The 698-photo recovery completed on the RTX 4050 and
+added a versioned splat to the walkthrough. Checked 16 protected file hashes,
+passed 62 focused Python tests with zero skips, and verified both appearance
+modes in Edge. See [the recovery report](docs/phase_reports/PHOTO_DEPTH_CONFIDENCE_RECOVERY.md).
+
+## Studio phone capture QR fix — 30 November 2026
+
+The HTTPS phone listener serves the capture page's theme stylesheets again.
+Inactive capture panels stay hidden even when the shared CSS cannot load.
+On Windows with an Intel Core i7-13620H and RTX 4050 Laptop GPU, 17 Python
+integration tests, 10 Node capture tests and 3 mobile viewport browser checks
+passed with zero automated skips. A physical phone and its Wi-Fi path were
+unavailable for verification. See [the phone capture QR report](docs/phase_reports/PHONE_CAPTURE_QR.md).
+
 ## Execution ownership transferred — 28 November 2026
 
 The user now wants ALL remaining implementation and validation on the friend's
@@ -1148,6 +1167,44 @@ RECONSTRUCTION_FIXES_AND_EXPERIMENTS,FINAL_FULL_DETAIL_QUALITY_REPORT}.md; state
 PromptDA (2026-11-30, after approval): deps in tools/promptda/deps, genuine GPU inference on 724 room photos (714 passed
 the LiDAR check); as the depth guide it made no measurable difference (21.71 dB / LPIPS 0.458 vs LiDAR 21.81 / 0.457,
 8k steps). Kept opt-in: scripts/depth/promptda_frames.py.
+
+## 30 November 14:18 scan appearance and phone walkthrough
+
+Installed reversible, photo-refined textures at both viewer detail levels.
+336 photos contributed after registration and visibility checks. On eight
+reserved views, the updated default recovered 58.3% of photographed edges
+within 2.5 pixels, up from 15.3% for the previous default. The splat retained
+higher whole-image SSIM. The frozen set was opened once and retired. Edge
+verified the installed model, both appearance options and the compact touch
+layout. Repackaging reproduced the selected assets.
+
+Windows, Intel Core i7-13620H and RTX 4050 Laptop 6 GB. 37 focused Python
+tests and all 52 web tests passed, zero skipped. One local publishing test
+required loopback access. The full Python suite and a physical phone were
+not tested. See [the walkthrough appearance report](docs/phase_reports/SCAN_1418_WALKTHROUGH_APPEARANCE.md).
+
+## Scan 1 joined Gaussian walkthrough repair
+
+Installed a run-specific, reversible 3,567,817-splat appearance. Registered capture photos and high-confidence LiDAR supported 3,727 measured additions. Another 123,084 splats supply estimated continuations behind gaps. The original capture, geometry, frame, navigation and POIs passed hash verification.
+
+The first frozen repair failed the edge-detail check and was retired. A narrower repair passed all nine checks on a fresh 13-view set, also retired. Pixels below 90% opacity fell from 1.229% to 0.510% on those views and from 0.564% to 0.00239% on ten walking views. Replaying the selected recipe reproduced its exact bytes. Repackaging and desktop and touch-emulated browser checks passed.
+
+65 distinct focused Python tests and 52 web tests passed, zero skipped. The local publication test required loopback access. Windows, Core i7-13620H and RTX 4050 Laptop 6 GB. The full Python suite, physical handset and independent recapture were not tested. [Scan 1 joined phase report](docs/phase_reports/SCAN_1_JOINED_PHOTOREAL_REPAIR.md)
+
+## Scan 1 joined floating splats
+
+The selected Gaussian cleanup removes 16,412 airborne splats and shortens protruding axes on 4,545 others. It uses 406 registered camera views, confident measured depth and sight lines to the original scanned mesh. Seven candidates were evaluated on development data. The frozen release passed all eight checks on its one-time evaluation. The share of pixels with foreground opacity before the expected surface fell from 38.35% to 27.88% across ten targeted walkthrough views and from 1.095% to 0.982% across 15 reserved sensor views.
+
+47 focused Python tests and 52 web tests passed, zero skipped. Windows, Core i7-13620H and RTX 4050 Laptop 6 GB. The full Python suite, independent recapture and a physical phone were not tested. [Floating-splat cleanup report](docs/phase_reports/SCAN_1_JOINED_FLOATER_CLEANUP.md)
+
+
+## Scan 1 joined surface refinement
+
+Installed a reversible surface-constrained photoreal appearance with 3,706,073 Gaussians. Premature visible opacity dropped from 27.88% to 5.03% across ten known problem views and from 21.22% to 7.01% across 18 unseen offset views. Fifteen candidates used development evidence. The selected asset passed all 9 checks after freezing and one-time evaluation on 17 reserved capture views. Fine chair details remain soft. All 28 protected hashes and both installed and rebuilt packages verified.
+
+50 focused Python tests and 52 web tests passed with zero skips. Desktop and touch-emulated Edge passed. Windows, Core i7-13620H and RTX 4050 Laptop 6 GB. The full Python suite, a physical handset and an independent recapture were not exercised. [Surface refinement report](docs/phase_reports/SCAN_1_JOINED_SURFACE_REFINEMENT.md)
+
+After reviewing the comparison, the user preferred the previous appearance. Restored it as the default for Scan 1 joined and retained both models. One desktop Edge check on Windows with the RTX 4050 Laptop passed. The restored aisle screenshot matched the preferred image pixel for pixel. IF-13 and all 28 protected hashes verified. Unit tests and physical handset checks were skipped for this metadata change. No blockers remained.
 
 ## Walk limit near photo spots (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
 

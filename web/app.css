@@ -186,6 +186,44 @@ ol.sop li strong {
   }
 }
 
+.touch-help { display: none; }
+@media (pointer: coarse) {
+  .touch-help { display: block; }
+  .walkthrough .hint { display: none; }
+}
+
+@media (max-width: 840px) {
+  .walkthrough .topbar {
+    height: auto;
+    min-height: 48px;
+    padding: 6px 10px;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+  }
+  .walkthrough .topbar .title { flex: 1 1 110px; }
+  .walkthrough .topbar .spacer { display: none; }
+  .walkthrough .topbar .secondary { padding: 6px 10px; font-size: 13px; }
+  .walkthrough .stage {
+    flex: none;
+    height: 75vh;
+    height: 75svh;
+  }
+  .walkthrough .hint { display: none; }
+  .walkthrough .minimap {
+    width: min(36vw, 180px);
+    height: min(36vw, 180px);
+    left: 10px;
+    bottom: 12px;
+  }
+  .walkthrough .touchpad {
+    right: 10px;
+    bottom: 12px;
+    grid-template-columns: repeat(3, 44px);
+    gap: 4px;
+  }
+  .walkthrough .touchpad button { width: 44px; height: 44px; }
+}
+
 /* Places: category filter buttons and the as-you-type result list */
 .place-cats {
   flex-wrap: wrap;

@@ -228,8 +228,9 @@ def main(argv=None):
     ap.add_argument("--reg-until", type=float, default=1.0,
                     help="fraction of steps with the opacity penalty (splats are only recycled until 0.8)")
     ap.add_argument("--scale-reg", type=float, default=0.01, help="penalty on splat size")
-    ap.add_argument("--strategy", choices=["mcmc", "default", "none"], default="mcmc",
-                    help="default: the original 3DGS densify / prune / opacity reset (no splat cap); none: keep the start set")
+    ap.add_argument("--strategy", choices=["mcmc", "default", "budgeted", "none"], default="mcmc",
+                    help="default: original 3DGS adaptive density; budgeted: keep the highest-gradient splits within --cap; "
+                         "none: keep the start set")
     ap.add_argument("--sparse-cams", action="store_true",
                     help="update only the current photo's camera / colour correction (plain Adam also keeps moving "
                          "every other camera from its momentum, ~0.2 deg per visit: blur)")
@@ -254,8 +255,8 @@ def main(argv=None):
                                  or a.strategy != "mcmc" or a.pose_opt or a.appearance or a.bilateral_appearance):
         ap.error("training checkpoints require a fingerprint and fixed-camera MCMC crop training")
     own_ckpt = bool(a.checkpoint_every) and not a.training_checkpoint      # <out>.ckpt, any strategy
-    if a.absgrad and a.strategy != "default":
-        ap.error("--absgrad requires --strategy default")
+    if a.absgrad and a.strategy not in ("default", "budgeted"):
+        ap.error("--absgrad requires --strategy default or budgeted")
     if a.bilateral_appearance and a.appearance:
         ap.error("evaluate bilateral appearance separately from --appearance")
     if a.blur_motion and (a.strategy != "none" or a.blur_samples < 2 or a.full_res_crops):
@@ -319,6 +320,8 @@ def main(argv=None):
         xyz, rgb = xyz[near], rgb[near]
     if len(xyz) < 4:
         raise SystemExit("fewer than four usable seed points")
+    if a.strategy == "budgeted" and len(xyz) > a.cap:
+        ap.error("the usable seed points exceed the Gaussian count budget (--cap)")
     if a.holdout_names:
         hn = set(Path(a.holdout_names).read_text(encoding="utf-8").split())
         test = [v for v in views if v["name"] in hn]
@@ -384,14 +387,19 @@ def main(argv=None):
         strategy = MCMCStrategy(cap_max=a.cap, refine_stop_iter=int(a.iters * 0.8))
         strategy.check_sanity(params, opts)
         state = strategy.initialize_state()
-    elif a.strategy == "default":
+    elif a.strategy in ("default", "budgeted"):
         from gsplat.strategy import DefaultStrategy
+        strategy_class = DefaultStrategy
         options = {}
+        if a.strategy == "budgeted":
+            from budgeted_strategy import BudgetedStrategy
+            strategy_class = BudgetedStrategy
+            options["cap"] = a.cap
         if a.absgrad:
             options.update(absgrad=True, grow_grad2d=a.grow_grad2d or .0008)
         elif a.grow_grad2d is not None:
             options["grow_grad2d"] = a.grow_grad2d
-        strategy = DefaultStrategy(refine_stop_iter=int(a.iters * 0.5), reset_every=a.reset_every, refine_every=200, **options)
+        strategy = strategy_class(refine_stop_iter=int(a.iters * 0.5), reset_every=a.reset_every, refine_every=200, **options)
         strategy.check_sanity(params, opts)
         state = strategy.initialize_state(scene_scale=scene_scale)
     else:
@@ -619,8 +627,8 @@ def main(argv=None):
         sched.step()
         if a.strategy == "mcmc":
             strategy.step_post_backward(params, opts, state, step, info, lr=sched.get_last_lr()[0])
-        elif a.strategy == "default":
-            if len(params["means"]) >= a.cap:               # no cap of its own: stop adding, keep pruning
+        elif a.strategy in ("default", "budgeted"):
+            if a.strategy == "default" and len(params["means"]) >= a.cap:
                 strategy.grow_grad2d = float("inf")
             strategy.step_post_backward(params, opts, state, step, info, packed=False)
         if a.max_splat_scale > 0:

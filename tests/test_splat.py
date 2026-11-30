@@ -118,6 +118,41 @@ def test_package_carries_the_splat_with_its_transform(tmp_path):
     assert load_strict(run / "90_package" / "scene_package.json")["contract_version"] == "1.2.0"
 
 
+def test_installing_photo_splat_preserves_the_walkthrough(tmp_path):
+    from namma.core.jsonio import load_strict, sha256_file
+    from namma.studio.package import install_splat
+    from namma.studio.pipeline import RunContext
+
+    room = tmp_path / "room.glb"
+    box_room(room)
+    imported = mi.import_mesh(room, tmp_path / "projects", title="Photo splat", source_note="", log=None)
+    pdir, rid = mi.Path(imported["project_dir"]), imported["run_id"]
+    cfg = load_strict(pdir / "runs" / rid / "config.json")["config"]
+    ctx = RunContext(pdir, rid, cfg)
+    manifest = ctx.dir("package") / "scene_package.json"
+    before = load_strict(manifest)
+    history = tmp_path / "history"
+    history.mkdir()
+    src = tmp_path / "photo.ply"
+    _write_ply(src, np.random.default_rng(0).uniform(-1, 1, (50, 3)))
+    metadata = {"file": "splat-photo-test.ply", "T_mesh_from_splat": np.eye(4).tolist(), "splats": 50,
+                "profile": "polycam_photos", "method": "Synthetic photo-only fallback"}
+
+    assert install_splat(ctx, src, metadata, history) == before["package_id"]
+    after = load_strict(manifest)
+    assert load_strict(history / manifest.name) == before
+    assert after.pop("contract_version") == "1.3.0"
+    before.pop("contract_version")
+    splat = after["appearance"].pop("splat")
+    assert splat["shown_by_default"] is False
+    asset = after["files"].pop()
+    assert asset["path"] == splat["path"] == "scene/splat-photo-test.ply"
+    assert sha256_file(ctx.dir("package") / asset["path"]) == sha256_file(src)
+    assert after == before
+    for f in before["files"]:
+        assert sha256_file(ctx.dir("package") / f["path"]) == f["sha256"]
+
+
 def test_mesh_depth_guide_sees_the_known_wall_distance(tmp_path):
     # room x in [-2, 2], z in [-1.6, 1.6]; a camera at the origin, 1 m up, looking along -Z (OpenCV world->camera:
     # camera +Z = world -Z, camera +Y = world -Y): the wall at z = -1.6 is 1.6 m away straight ahead

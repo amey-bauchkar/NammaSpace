@@ -106,6 +106,22 @@ def _node_matrix(n):
 INFERRED_MATERIALS = ("namma-hole-fill", "namma-inferred-mirror")   # surfaces the pipeline ADDED (not scanned)
 
 
+def scene_primitives(doc):
+    """Yield each visible primitive with its transform into GLB scene space."""
+    def walk(ni, parent):
+        node = doc["nodes"][ni]
+        matrix = parent @ _node_matrix(node)
+        if "mesh" in node:
+            for primitive in doc["meshes"][node["mesh"]]["primitives"]:
+                yield primitive, matrix
+        for child in node.get("children", []):
+            yield from walk(child, matrix)
+
+    scene = doc.get("scenes", [{}])[doc.get("scene", 0)]
+    for ni in scene.get("nodes", range(len(doc.get("nodes", [])))):
+        yield from walk(ni, np.eye(4))
+
+
 def mesh_triangles(glb, *, scanned_only=False):
     """World-space triangles of every mesh in the default scene (node transforms applied, as a viewer shows them).
     scanned_only: leave out the surfaces the repair / mirror caps added (hole fills, backing sheets, caps) - for the
@@ -114,28 +130,18 @@ def mesh_triangles(glb, *, scanned_only=False):
     doc, binary = _parse_glb(glb)
     mats = doc.get("materials", [])
     Vs, Fs, base = [], [], 0
-    scene = doc.get("scenes", [{}])[doc.get("scene", 0)]
-
-    def walk(ni, parent):
-        nonlocal base
-        n = doc["nodes"][ni]
-        M = parent @ _node_matrix(n)
-        if "mesh" in n:
-            for p in doc["meshes"][n["mesh"]]["primitives"]:
-                if p.get("mode", 4) != 4:
-                    continue
-                if scanned_only and "material" in p and p["material"] < len(mats)                         and mats[p["material"]].get("name") in INFERRED_MATERIALS:
-                    continue
-                V = _accessor(doc, binary, p["attributes"]["POSITION"]).astype(np.float64)
-                F = (_accessor(doc, binary, p["indices"]).reshape(-1, 3).astype(np.int64) if "indices" in p
-                     else np.arange(len(V)).reshape(-1, 3))
-                Vs.append(V @ M[:3, :3].T + M[:3, 3])
-                Fs.append(F + base)
-                base += len(V)
-        for c in n.get("children", []):
-            walk(c, M)
-    for ni in scene.get("nodes", range(len(doc.get("nodes", [])))):
-        walk(ni, np.eye(4))
+    for p, M in scene_primitives(doc):
+        if p.get("mode", 4) != 4:
+            continue
+        if (scanned_only and "material" in p and p["material"] < len(mats)
+                and mats[p["material"]].get("name") in INFERRED_MATERIALS):
+            continue
+        V = _accessor(doc, binary, p["attributes"]["POSITION"]).astype(np.float64)
+        F = (_accessor(doc, binary, p["indices"]).reshape(-1, 3).astype(np.int64) if "indices" in p
+             else np.arange(len(V)).reshape(-1, 3))
+        Vs.append(V @ M[:3, :3].T + M[:3, 3])
+        Fs.append(F + base)
+        base += len(V)
     if not Fs:
         raise ImportError_("the GLB contains no triangle mesh")
     textures = []

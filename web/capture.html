@@ -11,8 +11,8 @@
 <style>
   /* Neo-Brutalist Mobile Capture UI */
   html, body {
-    background: var(--neo-dominant);
-    color: var(--neo-accent);
+    background: var(--neo-dominant, #192a56);
+    color: var(--neo-accent, #fcfbfb);
     overflow: hidden;
     height: 100dvh;
     overscroll-behavior: none;
@@ -27,6 +27,9 @@
     display: flex;
     flex-direction: column;
   }
+
+  /* Keep inactive panels out of the way even if the shared stylesheet fails to load. */
+  [hidden] { display: none !important; }
 
   .pill-btn {
     display: inline-flex;
@@ -64,8 +67,8 @@
   }
 
   .pair-card {
-    background: var(--neo-accent);
-    color: var(--neo-dominant);
+    background: var(--neo-accent, #fcfbfb);
+    color: var(--neo-dominant, #192a56);
     border: var(--neo-border-thick);
     border-radius: var(--neo-radius-lg);
     padding: 26px 24px;
