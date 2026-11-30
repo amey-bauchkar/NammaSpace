@@ -448,6 +448,8 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
         prep["start_points"] = dense_start(lidar_in)
         iters, cap = dense_steps(prep["train"]), int(lidar_options(pdir).get("lidar_cap", DENSE_CAP))
         timeout_s = max(timeout_s, 5 * 3600)
+    if dense and "lidar_max_side" not in lidar_options(pdir):
+        max_side = 640                     # noisy 1024 px phone keyframes: 640 px gave 0.440 vs 0.457 LPIPS held out
     plan = lidar_training_plan(pdir, lidar_in / "images", iters=iters, max_side=max_side, cap=cap)
     iters, max_side, cap = plan["iters"], plan["max_side"], plan["cap"]
 
@@ -465,7 +467,15 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     try:
         large = ["--reg-visible"] if prep["train"] > LARGE_SCAN_PHOTOS else []
         if dense:
-            large = ["--strategy", "default", "--opacity-reg", "0", "--scale-reg", "0", "--sparse-cams"]
+            # multipass.TRAIN_RECIPE's penalties (visible splats only) and fast-turn exclusion; the former
+            # penalty-free recipe lost 0.04 LPIPS on held-out photos of the 2026-11-29 room
+            from namma.capture.multipass import fast_turns
+            large = ["--strategy", "default", "--opacity-reg", "0.01", "--scale-reg", "0.01", "--reg-visible",
+                     "--sparse-cams"]
+            with pr.PolycamExport(zp) as ex:
+                fast = fast_turns([(ex, k, f"{k}.jpg") for k in ex.ids])
+            (lidar_in / "fast_turns.txt").write_text("".join(f"{n}\n" for n in fast), encoding="utf-8")
+            large += ["--exclude", str(lidar_in / "fast_turns.txt")]
         if evidence:
             large += ["--camera-table", str(ply.parent / "cameras.json")]
         run_step("splat_train", train_argv(lidar_in, ply, iters=iters, max_side=max_side, cap=cap,

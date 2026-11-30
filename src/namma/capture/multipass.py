@@ -223,6 +223,25 @@ def _colmap_env():
         os.environ["PATH"] = extra + os.pathsep + os.environ["PATH"]
 
 
+def fast_turns(exports_and_ids, percentile=85.0):
+    """Keyframes turned fastest while taken (ARKit angular velocity above this percentile). A rolling-shutter frame
+    turned at 0.41 rad/s is skewed ~4 px, which a pinhole model cannot fit; leaving these 15 % out of training gave
+    LPIPS 0.452 vs 0.457 and sharper renders on the 2026-11-29 room. exports_and_ids: [(PolycamExport, id, name)]."""
+    av = {name: float(ex.quality(k).get("angular_velocity") or 0.0) for ex, k, name in exports_and_ids}
+    if not av:
+        return []
+    cut = float(np.percentile(list(av.values()), percentile))
+    return sorted(n for n, v in av.items() if v > cut)
+
+
+# Training recipe chosen on the 2026-11-29 room (8k-step tests on held-out photos, LPIPS): 640 px photos (0.440 vs
+# 0.457 at 1024: the ISO ~3000 grain averages out), opacity / scale penalties on the splats each photo sees (0.453),
+# fast turns left out (0.452); together 0.431, and at 40k steps 0.324 vs 0.362. A 3x depth weight was worse (0.471).
+TRAIN_RECIPE = ("--max-side", "640", "--strategy", "default", "--opacity-reg", "0.01", "--scale-reg", "0.01",
+                "--reg-visible", "--reset-every", "1000000", "--sparse-cams", "--pose-opt", "--appearance",
+                "--depth-weight", "1.0")
+
+
 def solve_poses(passes, names, work, *, progress=print, min_connected=0.95):
     """match -> loop closure + pose graph -> bundle adjustment (kept only if it keeps the metric scale), each step
     cached in `work`. -> ({name: 4x4 camera->world}, report)."""

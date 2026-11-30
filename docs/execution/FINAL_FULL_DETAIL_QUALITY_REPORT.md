@@ -92,3 +92,31 @@ reused) exited 0: bundle adjustment reused and rescaled (0.900 -> graph), poses 
 (max difference 0.0), 39 check photos placed, AFE found the same 9 regions and made the same 6 roll-back decisions.
 Fixed on the way: a re-run crashed on bundle-adjustment folders left by the earlier failure (multipass.bundle now reuses
 a finished result).
+
+## Second round (2026-11-30 afternoon): v3
+
+The user saw no improvement in v2. Audit findings and fixes:
+
+- The model fitted its training photos (29.0 dB, error flat from centre to corner: no lens-distortion bug) but only
+  23.5 dB on held-out photos: it learned the ISO ~3000 noise and view-specific splats. The viewer is not the cause
+  (Spark applies the same antialias compensation and view-direction SH as training).
+- Capture check: compared raw ARKit poses with a mesh built from ARKit's corrected poses (53 % within 2 cm, "error");
+  with anchor poses 66 %, without mesh_info.json (estimated alignment) 67 %; status now ready. Fixed in polycam_report.
+- Studio's photoreal route trained on raw ARKit poses and, for large scans, the COLMAP fine-tune (-1.0 dB): now
+  anchors + LiDAR loop closure + bundle adjustment (multipass) by default.
+
+8k-step tests (39 dev photos, LPIPS colour fit; current recipe 0.457): 640 px 0.440, MCMC + penalties 0.451,
+visible-splat penalties 0.453, fast turns left out 0.452, depth weight 3x 0.471 (dropped), combined 0.431.
+
+v3 = combined recipe, 40k steps: `projects/3d-scan-2026-11-29-v3-23d387`, PLY `runs/jana/full3/room.ply`.
+
+| Dev photos (never trained on) | LPIPS colour fit | LPIPS camera fit | Sharpness | Mesh within 5 cm | Viewer file |
+|---|---|---|---|---|---|
+| Old (trained on them) | 0.395 (SPZ) | 0.376 | 0.54 | 44 % | 1.58 M, 28 MB |
+| v2 | 0.362 | 0.349 | 0.65 | 65 % | 2.14 M, 83 MB |
+| **v3** | **0.325 (SPZ)** | **0.308** | **0.75** | **74 %** | **0.99 M, 42 MB** |
+
+By eye from identical walking viewpoints v3 is close to v2: cleaner in places, a few more dark flakes on walls the
+camera passed very close to (present in the trained PLY, not caused by the export). Studio: loads with no errors,
+0.94 s, 30 fps in the hidden pane (v2 23-28, old 20). The final-test set was already used for v2 and is retired, so
+v3 has development numbers only. The v3 recipe is now the default in reconstruct_multipass.py and Studio's route.
