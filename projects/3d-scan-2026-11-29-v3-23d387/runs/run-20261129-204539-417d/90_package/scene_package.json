@@ -4,10 +4,10 @@
  "package_id": "pkg-3d-scan-2026-11-29-v3-23d387-run-20261129-204539-417d",
  "project": {
   "project_id": "3d-scan-2026-11-29-v3-23d387",
-  "title": "3D scan 2026-11-29 - v3 (denoised training)"
+  "title": "Home"
  },
  "run_id": "run-20261129-204539-417d",
- "created_at": "2026-11-30T15:39:09+05:30",
+ "created_at": "2026-12-01T00:01:41+05:30",
  "model_frame": {
   "frame_id": "model:run-20261129-204539-417d",
   "units": "model",
@@ -74,15 +74,15 @@
    "method": "3D Gaussian splat (gsplat DefaultStrategy, dense LiDAR start, 40k steps at 640 px, visible-splat opacity/scale penalties, fast turns excluded, SH 3) from 615 raw keyframes; ARKit anchors + LiDAR loop closure + pose graph + bundle adjustment",
    "to_model": {
     "matrix_row_major": [
-     0.5868932170638061,
-     -0.004572558287470327,
+     0.5868932170638063,
+     -0.004572558287470328,
      0.8096514568720158,
-     1.5116836513930696,
+     1.5116836513930698,
      0.01097424056144413,
      0.999937118297063,
      -0.002307704630770522,
      1.2428297575532907,
-     -0.8095899924956902,
+     -0.8095899924956903,
      0.010239685662876611,
      0.5869064925735055,
      3.0783046365566333,
@@ -2119,8 +2119,8 @@
   },
   {
    "path": "poi/pois.json",
-   "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
-   "bytes": 3
+   "sha256": "12df26a780f031ef5afc4b12d7c6049e2c4e557c7ffde141149a1c83d533674c",
+   "bytes": 2522
   },
   {
    "path": "reports/capture_report.json",

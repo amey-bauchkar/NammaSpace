@@ -1256,3 +1256,16 @@ with the merged package builder: same splat and walk limit. Not run: browser che
 At the user's request, with confirmation that the repository is public and the household agrees:
 projects/3d-scan-2026-11-29-v3-23d387 viewer package only (scene via LFS). No raw photos, training logs or 60_texture,
 so "Publish / export" and "Set scale" do not work from a clone. No code changed; no tests run; package hashes checked.
+
+## v3 can be published (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+Same data fix as v3c: 60_texture now matches 90_package (90_package untouched; backup
+runs/jana/backup_v3_before_texture_fix). Publish tested on a copy: same splat and walk limit, a test label reached the
+site. No code changed; test suites not run; browser and Set scale not checked. v2 still holds the old splat.
+
+## v3 renamed "Home", six labels published (2026-12-01, HP OMEN)
+
+Published with the Studio; splat and walk limit unchanged, published file hashes verified. Browser-planner path test in
+Node: Dining Table, Tv, Wardrobe, Curtains are mutually reachable; Sofa and Recliner have no free cell within 1 m, so
+no path reaches them. Backup runs/jana/backup_v3_before_publish_home. Not run: browser check, test suites (no code
+changed).
