@@ -394,7 +394,7 @@ def make_photoreal(project_dir, run_id, *, iters=None, max_side=1024, cap=None, 
                                          cancel_file=cancel_file)
         tex_json = Path(project_dir) / "runs" / run_id / "60_texture" / "splat.json"
         data = load_strict(tex_json)
-        data["profile"] = "polycam_lidar"
+        data["profile"] = res.get("profile", "polycam_lidar")
         write_json(tex_json, data)
         _quality_note(project_dir, run_id, ("SPLAT-MIRRORS-NOT-MASKED", "Marked mirrors are NOT left out of the "
                       "photoreal view (splat_options.mirrors_force_large = false).") if _mirrors else None)

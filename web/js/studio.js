@@ -817,7 +817,12 @@ async function showSplat(pid, rid) {
         box.append(el('div', { class: 'callout' }, `Existing walkthrough retained. ${reason} Average photo-match change was ${change}.`));
       } else if (r.kind === 'private_native_checkpoint') {
         box.append(el('div', { class: 'callout ok' }, 'Private LiDAR baseline ready for evaluation.'));
-      } else box.append(el('div', { class: 'callout ok' }, `Ready: ${(r.splats || 0).toLocaleString()} splats from ${r.keyframes} photos. Open the 3D walkthrough to see it.`));
+      } else {
+        const viewer = new URL(f('open').href);
+        viewer.searchParams.set('photoreal', '1');
+        box.append(el('div', { class: 'callout ok' }, `${(r.splats || 0).toLocaleString()} splats from ${r.keyframes} photos. `,
+          el('a', { href: viewer.href }, 'Open photoreal view')));
+      }
     } else if (s.status === 'error') box.append(el('div', { class: 'callout bad' }, s.error || 'Failed.'));
     else if (s.status === 'cancelled') box.append(el('p', { class: 'small muted' }, 'Cancelled.'));
     else if (!s.available) box.append(el('p', { class: 'small muted' }, s.unavailable_reason || 'Not available for this space.'));

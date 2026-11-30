@@ -433,26 +433,28 @@ def mesh_depth_maps(sparse_dir, glb, T_mesh_from_cams, out, *, scale=0.25, sampl
 # ---------------------------------------------------------------------------------------- job
 # cap: at 1 M splats (1024 px photos, before MCMC was tamed) training needed 9.5 GB on the 6 GB RTX 4050 and slowed
 # to ~6 steps/s; 600 k stayed within the card (final New room run).
-def mesh_points(glb, n, seed=0):
+def mesh_points(glb, n, seed=0, *, include_estimated_ceiling=True):
     """(n,3) points spread over the surface by area and their (n,3) sRGB colours in 0..1."""
-    from namma.studio.mesh_import import _accessor, _parse_glb
+    from namma.studio.mesh_import import _accessor, _parse_glb, scene_primitives
     from namma.studio.mesh_repair import _texture
     doc, binary = _parse_glb(glb)
     rng = np.random.default_rng(seed)
     P_all, C_all, A_all = [], [], []
-    for m in doc.get("meshes", []):
-        for prim in m["primitives"]:
-            if prim.get("mode", 4) != 4 or "indices" not in prim:
-                continue
-            V = _accessor(doc, binary, prim["attributes"]["POSITION"]).astype(np.float64)
-            F = _accessor(doc, binary, prim["indices"]).reshape(-1, 3).astype(np.int64)
-            UV = _accessor(doc, binary, prim["attributes"]["TEXCOORD_0"]) if "TEXCOORD_0" in prim["attributes"] else None
-            tex = _texture(doc, binary, prim) if UV is not None else None
-            area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
-            P_all.append((V, F, UV, tex))
-            A_all.append(area)
+    for prim, matrix in scene_primitives(doc):
+        if prim.get("mode", 4) != 4:
+            continue
+        V = _accessor(doc, binary, prim["attributes"]["POSITION"]).astype(np.float64)
+        V = V @ matrix[:3, :3].T + matrix[:3, 3]
+        F = (_accessor(doc, binary, prim["indices"]) if "indices" in prim else np.arange(len(V)))
+        F = F.reshape(-1, 3).astype(np.int64)
+        UV = _accessor(doc, binary, prim["attributes"]["TEXCOORD_0"]) if "TEXCOORD_0" in prim["attributes"] else None
+        tex = _texture(doc, binary, prim) if UV is not None else None
+        area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
+        P_all.append((V, F, UV, tex))
+        A_all.append(area)
     areas = np.concatenate(A_all)
-    P_ceil, C_ceil = _ceiling_surface_points(glb, min(30_000, n // 6), seed=seed)
+    P_ceil, C_ceil = (_ceiling_surface_points(glb, min(30_000, n // 6), seed=seed)
+                      if include_estimated_ceiling else (None, None))
     n_mesh = n - (len(P_ceil) if P_ceil is not None else 0)
     pick = rng.choice(len(areas), n_mesh, p=areas / areas.sum())
     r1, r2 = np.sqrt(rng.random(n_mesh)), rng.random(n_mesh)

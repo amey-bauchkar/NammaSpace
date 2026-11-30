@@ -86,6 +86,49 @@ def _route_grid(ctx, out, metres_per_unit):
         return None
 
 
+def _add_splat_asset(out, source, metadata, frame, project):
+    relative = f"scene/{metadata['file']}"
+    _check_public_member(out, relative)
+    dst = out / relative
+    shutil.copy2(source, dst)
+    T = np.asarray(frame["T_model_from_sfm"], float) @ np.asarray(metadata["T_mesh_from_splat"], float)
+    splat = {"path": relative, "format": "spz" if dst.suffix == ".spz" else "3dgs-ply",
+             "bytes": dst.stat().st_size, "sha256": sha256_file(dst), "splats": int(metadata["splats"]),
+             "method": metadata["method"],
+             "to_model": {"matrix_row_major": T.ravel().tolist(),
+                          "method": "splat frame -> mesh frame (fitted, see fit) -> model frame (as the mesh)",
+                          "fit": metadata.get("fit", {})}}
+    # Surface placement alone does not measure whether the photo fallback retains visible detail.
+    if project.get("photoreal_default", metadata.get("profile") != "polycam_photos") is False:
+        splat["shown_by_default"] = False
+    elif metadata.get('profile') == 'measured_room_completion' and project.get('photoreal_default') is True:
+        splat['shown_by_default'] = True
+    return splat
+
+
+def install_splat(ctx, source, metadata, history):
+    """Add a versioned appearance to an existing package without rebuilding its walkthrough."""
+    out = ctx.dir("package")
+    manifest = out / "scene_package.json"
+    pkg = load_strict(manifest)
+    frame = load_strict(ctx.dir("frame") / "frame.json")
+    project = load_strict(ctx.project_dir / "project.json")
+    old = pkg["appearance"].get("splat", {}).get("path")
+    if (out / "scene" / metadata["file"]).exists():
+        raise PackageError("Splat asset already exists in the package")
+    shutil.copy2(manifest, history / manifest.name)
+    splat = _add_splat_asset(out, source, metadata, frame, project)
+    pkg["appearance"]["splat"] = splat
+    pkg["contract_version"] = IF13_VERSION_SPLAT
+    pkg["files"] = [entry for entry in pkg["files"] if entry["path"] != old]
+    pkg["files"].append({k: splat[k] for k in ("path", "sha256", "bytes")})
+    errs = errors_only(validate_document(pkg, "IF-13", base_dir=out, verify_files=True))
+    if errs:
+        raise PackageError("IF-13 package invalid: " + "; ".join(f"{e.code}: {e.message}" for e in errs))
+    write_json(manifest, pkg)
+    return pkg["package_id"]
+
+
 def build_scene_package(ctx, out):
     out = Path(out)
     if out.exists():
@@ -112,17 +155,7 @@ def build_scene_package(ctx, out):
         _check_public_member(ctx.dir("texture"), sd["file"])
         src = ctx.dir("texture") / sd["file"]
         if src.exists():
-            dst = out / "scene" / sd["file"]
-            shutil.copy2(src, dst)
-            Tm = np.asarray(frame["T_model_from_sfm"], float) @ np.asarray(sd["T_mesh_from_splat"], float)
-            splat = {"path": f"scene/{sd['file']}", "format": "spz" if sd["file"].endswith(".spz") else "3dgs-ply",
-                     "bytes": dst.stat().st_size,
-                     "sha256": sha256_file(dst), "splats": int(sd["splats"]), "method": sd["method"],
-                     "to_model": {"matrix_row_major": [float(v) for v in Tm.ravel()],
-                                  "method": "splat frame -> mesh frame (fitted, see fit) -> model frame (as the mesh)",
-                                  "fit": sd.get("fit", {})}}
-            if project.get("photoreal_default") is False:     # project.json: start on the mesh (splat on request)
-                splat["shown_by_default"] = False
+            splat = _add_splat_asset(out, src, sd, frame, project)
     (out / "views").mkdir()
     shutil.copy2(ctx.dir("frame") / "cameras.json", out / "views" / "cameras.json")
     (out / "nav").mkdir()

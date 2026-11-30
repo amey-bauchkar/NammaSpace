@@ -12,5 +12,11 @@
    "created_at": "2026-11-25T17:05:53+05:30",
    "config_sha256": "75d3932ff53d08167af230003f2f8026783dea273ef2f577d55c1258febcf278"
   }
- ]
+ ],
+ "splat_options": {
+  "room_completion_recipes": {
+   "run-20261125-170553-4407": "be5ec15bd489bdab7743920ba5f87be1917e79ae74429a9e4a9a20e588fda8e0"
+  }
+ },
+ "photoreal_default": true
 }

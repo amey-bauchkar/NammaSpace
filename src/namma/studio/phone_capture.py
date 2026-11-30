@@ -52,9 +52,11 @@ from namma.studio.projects import ProjectError
 CERT_DIR = PROJECT_ROOT / "config" / "lan_tls"
 WEB = PROJECT_ROOT / "web"
 STATIC = {"/capture.html": "capture.html", "/js/capture.js": "js/capture.js",
-          "/js/captureLogic.js": "js/captureLogic.js", "/app.css": "app.css", "/favicon.svg": "favicon.svg"}
+          "/js/captureLogic.js": "js/captureLogic.js", "/app.css": "app.css",
+          "/css/neobrutalism.css": "css/neobrutalism.css", "/css/tokens.css": "css/tokens.css",
+          "/favicon.svg": "favicon.svg", "/logo.png": "logo.png"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".svg": "image/svg+xml"}
+         ".svg": "image/svg+xml", ".png": "image/png"}
 FRAME_NAME = re.compile(r"^frame_\d{5}\.jpg$")
 MAX_FRAME_BYTES = 25 * 2**20
 MAX_FRAMES = 400

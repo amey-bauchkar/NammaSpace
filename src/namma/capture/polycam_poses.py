@@ -203,6 +203,44 @@ def refit_glb(ex, poses, glb, M, n_frames=80):
 
 
 # ------------------------------------------------------------------------------------------------ main entry
+def triangulate_photos(ex, work, logs, *, progress, timeout_s=3600, cancel_file=None):
+    """Build a COLMAP model with export poses held fixed, using photos alone."""
+    from namma.recon.runner import run_step
+    from namma.recon.tools import find_tools
+
+    colmap = find_tools(require_openmvs=False).colmap
+    kw = {"timeout_s": timeout_s, "cancel_file": cancel_file}
+    (work / "images").mkdir(parents=True)
+    progress("Writing the photos", 0.02)
+    for k in ex.ids:
+        (work / "images" / f"{k}.jpg").write_bytes(ex.photo_bytes(k))
+    intr = {k: ex.intrinsics(k) for k in ex.ids}
+    poses = {k: ex.pose(k) for k in ex.ids}
+
+    progress("Finding features (COLMAP)", 0.05)
+    db = work / "database.db"
+    run_step("poses_features", [colmap, "feature_extractor", "--database_path", db, "--image_path", work / "images",
+                                "--ImageReader.camera_model", "PINHOLE", "--ImageReader.single_camera", 0,
+                                "--FeatureExtraction.use_gpu", 1, "--SiftExtraction.max_num_features", MAX_FEATURES],
+             logs, **kw)
+    db_ids = _db_images(db)
+    _set_db_cameras(db, db_ids, intr)
+    progress("Matching chosen photo pairs (COLMAP)", 0.2)
+    pairs, pair_stats = choose_pairs(ex)
+    (work / "pairs.txt").write_text("".join(f"{ex.ids[i]}.jpg {ex.ids[j]}.jpg\n" for i, j in pairs), encoding="utf-8")
+    run_step("poses_matching", [colmap, "matches_importer", "--database_path", db, "--match_list_path",
+                                work / "pairs.txt", "--match_type", "pairs", "--FeatureMatching.use_gpu", 1,
+                                "--FeatureMatching.guided_matching", 1], logs, **kw)
+
+    progress("Triangulating with the export poses fixed (COLMAP)", 0.45)
+    _write_model(work / "known", intr, db_ids, poses)
+    (work / "tri").mkdir()
+    run_step("poses_triangulate", [colmap, "point_triangulator", "--database_path", db, "--image_path",
+                                   work / "images", "--input_path", work / "known", "--output_path", work / "tri",
+                                   "--clear_points", 1, "--refine_intrinsics", 0], logs, **kw)
+    return intr, poses, pair_stats
+
+
 def refine(project_dir, *, progress=None, timeout_s=3600, cancel_file=None, keep_work=False):
     from namma.recon.runner import run_step
     from namma.recon.tools import find_tools
@@ -218,41 +256,15 @@ def refine(project_dir, *, progress=None, timeout_s=3600, cancel_file=None, keep
     out = d / "capture" / "poses"
     work = out / "work"
     shutil.rmtree(work, ignore_errors=True)
-    (work / "images").mkdir(parents=True)
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     colmap = find_tools(require_openmvs=False).colmap
     kw = {"timeout_s": timeout_s, "cancel_file": cancel_file}
     rep = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "zip": zp.name, "colmap": str(Path(colmap).parent.parent.name)}
     with pr.PolycamExport(zp) as ex:
-        progress("Writing the photos", 0.02)
-        for k in ex.ids:
-            (work / "images" / f"{k}.jpg").write_bytes(ex.photo_bytes(k))
         has_corrected = ex.corrected
-        intr = {k: ex.intrinsics(k) for k in ex.ids}
-        corrected = {k: ex.pose(k) for k in ex.ids}
-
-        progress("Finding features (COLMAP)", 0.05)
+        intr, corrected, rep["pairs"] = triangulate_photos(ex, work, logs, progress=progress, **kw)
         db = work / "database.db"
-        run_step("poses_features", [colmap, "feature_extractor", "--database_path", db, "--image_path", work / "images",
-                                    "--ImageReader.camera_model", "PINHOLE", "--ImageReader.single_camera", 0,
-                                    "--FeatureExtraction.use_gpu", 1, "--SiftExtraction.max_num_features", MAX_FEATURES],
-                 logs, **kw)
-        _set_db_cameras(db, _db_images(db), intr)                   # each photo's own known intrinsics
-        progress("Matching chosen photo pairs (COLMAP)", 0.2)
-        pairs, pair_stats = choose_pairs(ex)
-        rep["pairs"] = pair_stats
-        (work / "pairs.txt").write_text("".join(f"{ex.ids[i]}.jpg {ex.ids[j]}.jpg\n" for i, j in pairs), encoding="utf-8")
-        run_step("poses_matching", [colmap, "matches_importer", "--database_path", db, "--match_list_path",
-                                    work / "pairs.txt", "--match_type", "pairs", "--FeatureMatching.use_gpu", 1,
-                                    "--FeatureMatching.guided_matching", 1], logs, **kw)
-
-        progress("Triangulating with Polycam's poses fixed (COLMAP)", 0.45)
-        _write_model(work / "known", intr, _db_images(db), corrected)
-        (work / "tri").mkdir()
-        run_step("poses_triangulate", [colmap, "point_triangulator", "--database_path", db, "--image_path",
-                                       work / "images", "--input_path", work / "known", "--output_path", work / "tri",
-                                       "--clear_points", 1, "--refine_intrinsics", 0], logs, **kw)
         progress("Refining the poses (COLMAP bundle adjustment)", 0.6)
         (work / "ba").mkdir()
         run_step("poses_bundle_adjust", [colmap, "bundle_adjuster", "--input_path", work / "tri", "--output_path",

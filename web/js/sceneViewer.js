@@ -2,6 +2,7 @@
 // URL parameters:
 //   ?package=<url>            scene package (default data/scene_package.json)
 //   &project=<id>&run=<id>    Studio mode (local Studio server): POI editing, scale calibration, routes
+//   &photoreal=1              open the installed Gaussian appearance and wait for it to be visible
 //   &lod=<n>                  force one level of detail;   &bench=1[&seconds=20]  frame-time benchmark
 //   &selftest=1               in-page functional checks (used by the browser test harness)
 import * as THREE from 'three';
@@ -402,6 +403,11 @@ async function main() {
     return;
   }
   const { pkg } = data;
+  const openPhotoreal = !params.has('mesh') && (params.get('photoreal') === '1' || data.splat?.shown_by_default === true);
+  if (openPhotoreal && !data.splat) {
+    fatal('splat_missing', 'This scan has no installed photoreal view.', 'Open the scan in Studio to build its Gaussian splat.');
+    return;
+  }
   const eye = pkg.eye_height_units;
   state.pkg = pkg;
   document.title = `${pkg.project ? pkg.project.title : 'Namma Space'} – 3D walkthrough`;
@@ -450,8 +456,12 @@ async function main() {
   startPose();
   app.render();
   state.timing.first_view_ms = Math.round(performance.now() - T0);
-  $('loading').hidden = true;
-  state.phase = 'ready';
+  if (openPhotoreal) {
+    setLoading('Opening the photoreal view…', 0.9);
+  } else {
+    $('loading').hidden = true;
+    state.phase = 'ready';
+  }
   $('hud-lod').hidden = false;
   showLayer();
 
@@ -512,7 +522,18 @@ async function main() {
       toast(`Photoreal view not available; mesh remains visible: ${e.message}`);
     });
     const limit = splatLimit(app);
-    if (!params.has('mesh') && data.splat.splats > limit) {
+    if (openPhotoreal) {
+      try {
+        defaultSplatLoad = loadSplat(ctx, true);
+        await defaultSplatLoad;
+        app.render();
+        $('loading').hidden = true;
+        state.phase = 'ready';
+      } catch (error) {
+        fatal('splat', 'The photoreal view could not be loaded.', error.message);
+        return;
+      }
+    } else if (!params.has('mesh') && data.splat.splats > limit) {
       // integrated graphics: a very large splat (block-wise training) is not loaded by default; the mesh is shown
       $('splat-toggle').hidden = false;
       $('splat-toggle').textContent = `Show photoreal (${(data.splat.splats / 1e6).toFixed(1)} M splats – may be slow here)`;
@@ -675,7 +696,11 @@ async function loadSplat(ctx, requested = false) {
   btn.disabled = true;
   btn.textContent = `Loading photoreal view (${mb(s.bytes)})…`;
   const [bytes, spark] = await Promise.all([
-    data.fetchSplat((got, total) => { btn.textContent = `Loading photoreal view… ${Math.round(100 * got / (total || s.bytes))}%`; }),
+    data.fetchSplat((got, total) => {
+      const progress = got / (total || s.bytes);
+      btn.textContent = `Loading photoreal view… ${Math.round(100 * progress)}%`;
+      if (!$('loading').hidden) setLoading('Opening the photoreal view…', progress, `${mb(got)} of ${mb(total || s.bytes)}`);
+    }),
     import('../vendor/spark/spark.module.js')]);
   if (!app.spark) {
     app.spark = new spark.SparkRenderer({ renderer: app.renderer });
@@ -876,6 +901,9 @@ function renderAbout(pkg, quality) {
   }
   add('Navigation', { unavailable: 'not available', unverified: 'unverified (automatic)', accepted: 'verified' }[pkg.navigation.status]);
   add('Coverage', 'Completeness and per-surface confidence have not been measured; missing areas may not be visible.');
+  if (pkg.appearance.splat?.to_model?.fit?.inferred_gap_splats > 0) {
+    add('Photoreal repairs', 'Capture photos and LiDAR support the surface colors. Where coverage was missing, the view estimates a continuation of the surrounding surface.');
+  }
   add('Floor guide', 'faint grid = floor area the photos did not reconstruct (a guide, not a scan)');
   const nl = $('notices');
   nl.innerHTML = '';
@@ -1397,13 +1425,20 @@ function wireMinimap(ctx) {
   }
   app.minimap.setPois(ctx.pois);
   const box = $('minimap'), btn = $('map-toggle');
-  let shown = true;
-  try { shown = localStorage.getItem('namma.map') !== 'off'; } catch { /* no storage */ }
-  const show = (on) => {
+  const compact = window.matchMedia('(max-width: 840px)').matches;
+  const preference = compact ? 'namma.map.compact' : 'namma.map';
+  let shown = !compact;
+  try {
+    const stored = localStorage.getItem(preference);
+    if (stored !== null) shown = stored === 'on';
+  } catch { /* no storage */ }
+  const show = (on, remember = true) => {
     shown = on;
     box.hidden = !on;
     btn.textContent = on ? 'Hide map' : 'Show map';
-    try { localStorage.setItem('namma.map', on ? 'on' : 'off'); } catch { /* no storage */ }
+    if (remember) {
+      try { localStorage.setItem(preference, on ? 'on' : 'off'); } catch { /* no storage */ }
+    }
   };
   btn.hidden = false;
   btn.onclick = () => show(!shown);
@@ -1412,7 +1447,7 @@ function wireMinimap(ctx) {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target && e.target.tagName)) return;
     if (e.code === 'KeyN') show(!shown);
   });
-  show(shown);
+  show(shown, false);
   state.minimap = true;
 }
 

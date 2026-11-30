@@ -50,6 +50,10 @@ class PolycamFormatError(ValueError):
     """The zip is not the Polycam raw export this reader expects."""
 
 
+class UnsupportedConfidenceError(PolycamFormatError):
+    """The confidence image is readable but its values have unknown semantics."""
+
+
 # ------------------------------------------------------------------------------------------------ geometry
 def _rows(doc):
     try:
@@ -257,7 +261,7 @@ class PolycamExport:
             raise PolycamFormatError(f"confidence {kid}: expected one channel, got {a.shape}")
         unknown = set(np.unique(a).tolist()) - set(CONFIDENCE_LEVELS)
         if unknown:
-            raise PolycamFormatError(f"confidence {kid}: unknown levels {sorted(unknown)}")
+            raise UnsupportedConfidenceError(f"confidence {kid}: unknown levels {sorted(unknown)}")
         lut = np.zeros(256, np.uint8)
         for k, v in CONFIDENCE_LEVELS.items():
             lut[k] = v
@@ -285,13 +289,18 @@ class PolycamExport:
         with Image.open(io.BytesIO(self.raw_photo_bytes(kid))) as im:
             return np.asarray(im.convert("RGB"))
 
-    def raw_depth(self, kid):
-        """256x192 LiDAR depth in metres matching the raw photo (NaN = unreliable / none) and its confidence 0-2."""
+    def raw_range_grid(self, kid):
+        """Decode the export's range grid in metres without assigning a sensor provenance."""
         a = self._png(self._raw_depth_member(kid))
         if a.dtype != np.uint16 or a.ndim != 2:
             raise PolycamFormatError(f"raw depth {kid}: expected a 16-bit single-channel PNG, got {a.dtype} {a.shape}")
         d = a.astype(np.float32) / 1000.0
         d[a == 0] = np.nan
+        return d
+
+    def raw_depth(self, kid):
+        """256x192 LiDAR depth in metres matching the raw photo (NaN = unreliable / none) and its confidence 0-2."""
+        d = self.raw_range_grid(kid)
         c = self.confidence_levels(kid)
         if c.shape != d.shape:
             raise PolycamFormatError(f"raw depth {kid}: confidence {c.shape} does not match depth {d.shape}")

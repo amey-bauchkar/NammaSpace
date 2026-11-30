@@ -6,12 +6,12 @@
 <title>Namma Space 3D Walkthrough</title>
 <link rel="icon" href="favicon.svg?v=4" type="image/svg+xml">
 <link rel="alternate icon" href="logo.png?v=4" type="image/png">
-<link rel="stylesheet" href="app.css?v=8">
+<link rel="stylesheet" href="app.css?v=9">
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
 </script>
 </head>
-<body>
+<body class="walkthrough">
 <header class="topbar">
   <a class="brand" href="studio.html#/" id="brand" title="Home"><span class="logo" aria-hidden="true"></span>Namma Space</a>
   <span class="title" id="title">Loading…</span>
@@ -35,7 +35,7 @@
       <button type="button" class="minimap-close" id="minimap-close" aria-label="Hide the map (N)">×</button>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-    <div class="touchpad" id="touchpad" aria-hidden="true">
+    <div class="touchpad" id="touchpad" role="group" aria-label="Movement">
       <span></span><button data-key="KeyW" aria-label="forward">▲</button><span></span>
       <button data-key="KeyA" aria-label="left">◀</button><button data-key="KeyS" aria-label="back">▼</button><button data-key="KeyD" aria-label="right">▶</button>
     </div>
@@ -59,6 +59,7 @@
     <div class="modal" id="help" hidden role="dialog" aria-labelledby="help-title">
       <div class="card">
         <h3 id="help-title" style="margin-top:0">Controls</h3>
+        <div class="touch-help">Drag the scene to look around. Hold an arrow to move.</div>
         <dl class="kv">
           <dt>Look around</dt><dd>Click the view, then move the mouse (or drag with the mouse button held)</dd>
           <dt>Walk</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys</dd>
@@ -195,6 +196,6 @@
   <div class="card"><h3 id="ar-modal-title" style="margin-top:0"></h3><p id="ar-modal-text"></p>
     <div class="row"><button type="button" id="ar-modal-ok">OK</button></div></div>
 </div>
-<script type="module" src="js/sceneViewer.js?v=9"></script>
+<script type="module" src="js/sceneViewer.js?v=12"></script>
 </body>
 </html>

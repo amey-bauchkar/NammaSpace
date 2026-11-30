@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -359,6 +360,68 @@ def multipass_poses(project_dir, progress=None):
         return {passes.views[n]["id"]: np.asarray(T, float) for n, T in poses.items()}
 
 
+def _has_supported_confidence(ex):
+    try:
+        for k in ex.ids:
+            ex.confidence_levels(k)
+    except pr.UnsupportedConfidenceError:
+        return False
+    return True
+
+
+def _prepare_photo_fallback(project_dir, archive, work, logs, glb, *, progress, cancel_file):
+    from namma.capture.polycam_poses import triangulate_photos
+    from namma.recon.colmap import read_points3d_txt
+    from namma.recon.runner import run_step
+    from namma.recon.tools import find_tools
+    from namma.studio.splat_align import align_points_to_mesh
+    from namma.studio.splat_claude import SplatError
+    from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2, MESH_INIT_POINTS, mesh_points
+
+    with pr.PolycamExport(archive) as ex:
+        triangulate_photos(ex, work, logs, cancel_file=cancel_file,
+                           progress=lambda label, f: progress(f"{label} · photo inputs", 0.02 + 0.14 * f))
+        count = len(ex.ids)
+        photos = "corrected" if ex.corrected else "raw"
+    model = work / "model"
+    model.mkdir()
+    run_step("photo_model", [find_tools(require_openmvs=False).colmap, "model_converter",
+                             "--input_path", work / "tri", "--output_path", model, "--output_type", "TXT"],
+             logs, timeout_s=600, cancel_file=cancel_file)
+    points, _, errors, tracks = read_points3d_txt(model / "points3D.txt")
+    if len(points) < 50 or not np.isfinite(points).all():
+        raise SplatError("Too few usable photo matches to start without LiDAR depth. The 3D walkthrough is available.")
+    sidecar = pr.load_sidecars(project_dir / "capture" / "originals")["mesh_info"]
+    transform = pr.glb_from_camera(sidecar) if sidecar is not None else None
+    placement = {"method": "export_sidecar"} if transform is not None else None
+    if transform is None:
+        reliable = points[(errors <= 2) & (tracks >= 3)]
+        if len(reliable) >= 50:
+            try:
+                import open3d  # noqa: F401 - optional LiDAR tools also support this RGB check
+            except ImportError:
+                pass
+            else:
+                from namma.studio.photo_mesh_alignment import textured_alignment
+                progress("Locating the photos in the walkthrough mesh", 0.10)
+                guess, _ = align_points_to_mesh(reliable, glb, samples_per_m2=ALIGN_SAMPLES_PER_M2, robust=True)
+                with pr.PolycamExport(archive) as ex:
+                    registered = textured_alignment(glb, ex, guess)
+                if registered is not None:
+                    transform, support = registered
+                    placement = {"method": "mesh_texture_matches", **support}
+    start = "photo_triangulation"
+    if transform is not None:
+        surface, rgb = mesh_points(glb, MESH_INIT_POINTS, include_estimated_ceiling=False)
+        inverse = np.linalg.inv(transform)
+        points = surface @ inverse[:3, :3].T + inverse[:3, 3]
+        _write_points(model, points, np.rint(rgb * 255))
+        start = "imported_mesh"
+    return {"photos": photos, "poses": "export", "start": start, "depth": False,
+            "depth_reason": "unrecognized_confidence", "placement": placement, "keyframes": count,
+            "train": count, "held_out": 0, "start_points": len(points)}, transform
+
+
 def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_000, depth_weight=DEPTH_WEIGHT,
                    timeout_s=3 * 3600, progress=None, cancel_file=None, **_):
     """Studio worker task 'splat' for a Polycam LiDAR scan: poses (Phase 2, once), inputs, training, line-up, SPZ,
@@ -369,7 +432,7 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     from namma.core import timefmt
     from namma.core.jsonio import load_strict, write_json
     from namma.recon.runner import StepFailed, run_step
-    from namma.studio.package import build_scene_package
+    from namma.studio.package import build_scene_package, install_splat
     from namma.studio.pipeline import RunContext
     from namma.studio.splat_align import align_splat_to_mesh
     from namma.studio.splat_claude import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM, SplatError, available
@@ -377,10 +440,29 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     from namma.studio.splat_spz import ply_to_spz
 
     progress = progress or (lambda *_: None)
+    pdir = Path(project_dir)
+    options = lidar_options(pdir)
+    completions = options.get('room_completion_recipes', {})
+    if not isinstance(completions, dict):
+        raise SplatError('Room completion recipes must identify the target run.')
+    if run_id in completions:
+        from namma.studio.room_completion import rebuild
+        return rebuild(pdir, run_id, completions[run_id], timeout_s=timeout_s, progress=progress, cancel_file=cancel_file)
+    details = options.get('photo_detail_recipes', {})
+    if not isinstance(details, dict):
+        raise SplatError('Photoreal detail recipes must identify the target run.')
+    if run_id in details:
+        from namma.studio.photo_detail_splat import run_detail
+        return run_detail(pdir, run_id, details[run_id], timeout_s=timeout_s, progress=progress, cancel_file=cancel_file)
     ok, why = available()
     if not ok:
         raise SplatError(why)
-    pdir = Path(project_dir)
+    selected = options.get("registered_photo_recipes", {})
+    if not isinstance(selected, dict):
+        raise SplatError("Registered photo recipes must identify the target run.")
+    if run_id in selected:
+        from namma.studio.registered_photo_splat import run_registered
+        return run_registered(pdir, run_id, selected[run_id], timeout_s=timeout_s, progress=progress, cancel_file=cancel_file)
     run_dir = pdir / "runs" / run_id
     logs = run_dir / "logs"
     cfg = load_strict(run_dir / "config.json")["config"]
@@ -395,14 +477,23 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     if zp is None:
         raise SplatError("no Polycam LiDAR raw export with this project")
     with pr.PolycamExport(zp) as ex:
-        dense = use_dense(pdir, len(ex.ids))
-        has_anchors = bool(ex.anchor_poses())
-    if "lidar_poses" not in lidar_options(pdir):
+        sensor_confidence = _has_supported_confidence(ex)
+        dense = sensor_confidence and use_dense(pdir, len(ex.ids))
+        has_anchors = sensor_confidence and bool(ex.anchor_poses())
+    if not sensor_confidence:
+        attempt = Path(tempfile.mkdtemp(prefix="photo-", dir=work))
+        progress("LiDAR confidence is unsupported. Preparing the view from photos", 0.02)
+        work, logs = attempt, attempt / "logs"
+        dense, poses_src = False, "export"
+    if sensor_confidence and "lidar_poses" not in lidar_options(pdir):
         # ARKit drifts a few cm over a room: re-solve the positions from LiDAR loop closures and the photos. (The
         # former default for large scans, "fine_tuned", moved photos a median 10 cm and lost 1.0 dB.)
         poses_src = "multipass" if has_anchors else ("fine_tuned" if dense else poses_src)
     try:
-        if poses_src == "multipass":
+        if not sensor_confidence:
+            prep, T0 = _prepare_photo_fallback(pdir, zp, work / "photo_input", logs, glb, progress=progress,
+                                                cancel_file=cancel_file)
+        elif poses_src == "multipass":
             T0 = glb_from_poses(pdir, "arkit")
             solved = multipass_poses(pdir, progress=lambda lbl, f: progress(lbl, 0.01 + 0.09 * f))
             with pr.PolycamExport(zp) as ex:                   # a photo outside the solved graph keeps ARKit's pose
@@ -434,9 +525,10 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
               else "an alignment estimated from the LiDAR depth and the .glb (no mesh_info.json)")
 
     # 2. inputs
-    progress("Preparing photos, LiDAR depth and start points", 0.10)
-    lidar_in = work / "lidar_input"
-    prep = prepare(pdir, lidar_in, holdout_every=0, **recipe)
+    train_input = work / ("lidar_input" if sensor_confidence else "photo_input")
+    if sensor_confidence:
+        progress("Preparing photos, LiDAR depth and start points", 0.10)
+        prep = prepare(pdir, train_input, holdout_every=0, **recipe)
     ply = work / "room.ply"
     from namma.studio.splat_large import splat_options
     evidence = splat_options(run_dir, pdir)["evidence"] is True
@@ -445,17 +537,21 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
         ply = allocate_version(run_dir) / "splat.ply"
     if dense:
         progress("Placing the start points from every LiDAR reading", 0.11)
-        prep["start_points"] = dense_start(lidar_in)
+        prep["start_points"] = dense_start(train_input)
         iters, cap = dense_steps(prep["train"]), int(lidar_options(pdir).get("lidar_cap", DENSE_CAP))
         timeout_s = max(timeout_s, 5 * 3600)
-    plan = lidar_training_plan(pdir, lidar_in / "images", iters=iters, max_side=max_side, cap=cap)
+    anchored = prep["start"] == "imported_mesh"
+    if anchored:
+        iters = min(iters, max(3000, 12 * prep["train"]))
+    plan = lidar_training_plan(pdir, train_input / "images", iters=iters, max_side=max_side, cap=cap)
     iters, max_side, cap = plan["iters"], plan["max_side"], plan["cap"]
 
     # 3. training
+    guide = "LiDAR depth guide" if prep["depth"] else ("mesh surface and photos" if anchored else "photo matches")
     label = (f"Training the photoreal view ({prep['train']} photos at FULL resolution "
-             f"({plan['photo_long_side']} px, {plan['crop_size']} px windows), {iters} steps, LiDAR depth guide)"
+             f"({plan['photo_long_side']} px, {plan['crop_size']} px windows), {iters} steps, {guide})"
              if plan["full_res"] else
-             f"Training the photoreal view ({prep['train']} photos at {max_side} px, LiDAR depth guide)")
+             f"Training the photoreal view ({prep['train']} photos at {max_side} px, {guide})")
     progress(label, 0.12)
 
     def on_line(line):
@@ -464,12 +560,17 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
             progress(label, 0.12 + 0.80 * int(m.group(1)) / int(m.group(2)))
     try:
         large = ["--reg-visible"] if prep["train"] > LARGE_SCAN_PHOTOS else []
+        if not sensor_confidence:
+            large += ["--sparse-cams"]
+        if anchored:
+            large = ["--strategy", "none", "--means-lr-mult", "0", "--opacity-reg", "0",
+                     "--scale-reg", "0", "--sparse-cams"]
         if dense:
             large = ["--strategy", "default", "--opacity-reg", "0", "--scale-reg", "0", "--sparse-cams"]
         if evidence:
             large += ["--camera-table", str(ply.parent / "cameras.json")]
-        run_step("splat_train", train_argv(lidar_in, ply, iters=iters, max_side=max_side, cap=cap,
-                                           depth=RECIPE["depth"], depth_weight=depth_weight, holdout=False,
+        run_step("splat_train", train_argv(train_input, ply, iters=iters, max_side=max_side, cap=cap,
+                                           depth=prep["depth"], depth_weight=depth_weight, holdout=False,
                                            full_res=plan["full_res"], crop_size=plan["crop_size"]) + large,
                  logs, timeout_s=timeout_s, cancel_file=cancel_file, on_line=on_line)
     except StepFailed as e:
@@ -478,16 +579,18 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     # 4. line-up: known transform, checked / fine-tuned by ICP against the imported model
     progress("Lining it up with the 3D model", 0.93)
     # samples by area: a fixed 200 k are 6 cm apart on a 650 m2 home and read a 47 % fit as 33 %
-    T, fit = align_splat_to_mesh(ply, glb, init_T=T0, samples_per_m2=ALIGN_SAMPLES_PER_M2)
-    moved = float(np.linalg.norm(T[:3, 3] - T0[:3, 3]))
+    T, fit = align_splat_to_mesh(ply, glb, init_T=T0, samples_per_m2=ALIGN_SAMPLES_PER_M2,
+                                 **({} if sensor_confidence else {"robust": True}))
+    moved = float(np.linalg.norm(T[:3, 3] - T0[:3, 3])) if T0 is not None else None
     if evidence:
         from namma.evidence.bundle import seal_checkpoint
         from namma.core.jsonio import sha256_file
         write_json(ply.parent / "capture_ref.json", {"archive": str(zp), "bytes": zp.stat().st_size,
                                                      "sha256": sha256_file(zp)})
         seal_checkpoint(ply.parent, T, fit)
-    write_json(work / "align.json", {"T_mesh_from_splat": T.tolist(), "fit": fit, "T_from_poses": T0.tolist(),
-                                     "icp_shift_m": round(moved, 4)})
+    write_json(work / "align.json", {"T_mesh_from_splat": T.tolist(), "fit": fit,
+                                     "T_from_poses": T0.tolist() if T0 is not None else None,
+                                     "icp_shift_m": round(moved, 4) if moved is not None else None})
     if fit["within_5cm"] < MIN_WITHIN_5CM:
         raise SplatError(f"the photoreal view could not be lined up with the model (only {fit['within_5cm']:.0%} "
                          f"of it within 5 cm; at least {MIN_WITHIN_5CM:.0%} needed)")
@@ -495,23 +598,38 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     # 5. package
     progress("Adding it to the package", 0.98)
     train = load_strict(ply.with_suffix(".json"))
-    (tex / "splat.ply").unlink(missing_ok=True)
-    spz = ply_to_spz(ply, tex / "splat.spz", min_opacity=MIN_SPLAT_OPACITY)
-    write_json(tex / "splat.json", {
-        "file": "splat.spz", "T_mesh_from_splat": T.tolist(), "splats": spz["splats_out"], "compression": spz,
-        "fit": fit, "created_at": timefmt.now_iso(), "poses": f"Polycam LiDAR scan, {poses_src} poses",
-        "method": (f"3D Gaussian splat (gsplat, {'dense LiDAR start' if dense else 'MCMC'}, {train['iters']} steps, pose and colour correction"
+    if sensor_confidence:
+        (tex / "splat.ply").unlink(missing_ok=True)
+    asset = "splat.spz" if sensor_confidence else f"splat-{work.name}.spz"
+    spz = ply_to_spz(ply, tex / asset, min_opacity=MIN_SPLAT_OPACITY)
+    method = (f"3D Gaussian splat (gsplat, {'dense LiDAR start' if dense else 'MCMC'}, {train['iters']} steps, pose and colour correction"
                    f"{', LiDAR depth guide' if RECIPE['depth'] else ''}, LiDAR start points) from {prep['train']} "
-                   f"Polycam {RECIPE['photos']} keyframes; placed on the model with {placed}, "
-                   "checked by ICP"),
-        "inputs": {k: v for k, v in prep.items() if k != "glb_from_frame"}, "training": train})
-    for sub in ("images", "depth"):                              # copies of the export; the zip stays the source
-        shutil.rmtree(lidar_in / sub, ignore_errors=True)
+                   f"Polycam {RECIPE['photos']} keyframes; placed on the model with {placed}, checked by ICP"
+              if sensor_confidence else
+              f"3D Gaussian splat (gsplat, {train['iters']} steps) from {prep['train']} exported photos and "
+              f"{'fixed points on the imported mesh' if anchored else 'triangulated photo matches'}. "
+              "Unrecognized depth confidence; depth omitted. Aligned to the imported mesh.")
+    profile = "polycam_lidar" if sensor_confidence else "polycam_photos"
+    metadata = {
+        "file": asset, "T_mesh_from_splat": T.tolist(), "splats": spz["splats_out"], "compression": spz,
+        "fit": fit, "created_at": timefmt.now_iso(),
+        "poses": f"Polycam {'LiDAR ' if sensor_confidence else ''}scan, {poses_src} poses",
+        "profile": profile, "method": method,
+        "inputs": {k: v for k, v in prep.items() if k != "glb_from_frame"}, "training": train}
     ctx = RunContext(pdir, run_id, cfg)
-    res = build_scene_package(ctx, ctx.dir("package"))
+    if sensor_confidence:
+        write_json(tex / "splat.json", metadata)
+        package_id = build_scene_package(ctx, ctx.dir("package"))["package_id"]
+    else:
+        if (tex / "splat.json").exists():
+            shutil.copy2(tex / "splat.json", work / "previous_splat.json")
+        package_id = install_splat(ctx, tex / asset, metadata, work)
+        write_json(tex / "splat.json", metadata)
+    for sub in ("images", "depth"):                              # copies of the export; the zip stays the source
+        shutil.rmtree(train_input / sub, ignore_errors=True)
     progress("Done", 1.0)
-    return {"package_id": res["package_id"], "splats": spz["splats_out"], "bytes": spz["bytes"], "fit": fit,
-            "keyframes": prep["train"], "poses": poses_src, "train_seconds": train["seconds"]}
+    return {"package_id": package_id, "splats": spz["splats_out"], "bytes": spz["bytes"], "fit": fit,
+            "keyframes": prep["train"], "poses": poses_src, "profile": profile, "train_seconds": train["seconds"]}
 
 
 def train_argv(work, out_ply, *, iters, max_side=1024, cap=600_000, depth=True, depth_weight=0.1, holdout=True,
