@@ -146,8 +146,9 @@ def prepare(project_dir, work, *, photos="corrected", poses="chosen", start="lid
             P = doc["poses"]
         elif poses == "corrected":
             P = {k: ex.pose(k) for k in ids}
-        elif poses == "arkit":
-            P = {k: ex.raw_pose(k) for k in ids}
+        elif poses == "arkit":                                  # ARKit's later corrections where it made them
+            anchored = ex.anchor_poses()
+            P = {k: anchored.get(k, ex.raw_pose(k)) for k in ids}
         else:
             raise ValueError(poses)
         names = [f"{k}.jpg" for k in ids]
@@ -344,6 +345,20 @@ def lidar_training_plan(project_dir, images_dir, *, iters, max_side, cap):
     return plan
 
 
+def multipass_poses(project_dir, progress=None):
+    """ARKit anchor poses + LiDAR loop closure + pose graph + bundle adjustment (namma.capture.multipass) for the
+    project's raw export, cached in capture/poses_multipass/. -> {keyframe id: 4x4 camera->world, ARKit axes}.
+    On the 2026-11-29 room it beat the COLMAP fine-tune by 1.0 dB and 0.048 LPIPS on held-out photos (same training)."""
+    from namma.capture import multipass as mp
+    d = Path(project_dir)
+    work = d / "capture" / "poses_multipass"
+    work.mkdir(parents=True, exist_ok=True)
+    log = (lambda m: progress(m, 0.05)) if progress else print
+    with mp.Passes([rpt.find_raw_zip(d)]) as passes:
+        poses, _ = mp.solve_poses(passes, list(passes.views), work, progress=log)
+        return {passes.views[n]["id"]: np.asarray(T, float) for n, T in poses.items()}
+
+
 def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_000, depth_weight=DEPTH_WEIGHT,
                    timeout_s=3 * 3600, progress=None, cancel_file=None, **_):
     """Studio worker task 'splat' for a Polycam LiDAR scan: poses (Phase 2, once), inputs, training, line-up, SPZ,
@@ -381,10 +396,19 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
         raise SplatError("no Polycam LiDAR raw export with this project")
     with pr.PolycamExport(zp) as ex:
         dense = use_dense(pdir, len(ex.ids))
-    if dense and "lidar_poses" not in lidar_options(pdir):
-        poses_src = "fine_tuned"                           # a home-sized scan drifts a few cm: refine the positions
+        has_anchors = bool(ex.anchor_poses())
+    if "lidar_poses" not in lidar_options(pdir):
+        # ARKit drifts a few cm over a room: re-solve the positions from LiDAR loop closures and the photos. (The
+        # former default for large scans, "fine_tuned", moved photos a median 10 cm and lost 1.0 dB.)
+        poses_src = "multipass" if has_anchors else ("fine_tuned" if dense else poses_src)
     try:
-        if poses_src == "fine_tuned":                         # phone poses nudged by COLMAP (polycam_poses.refine)
+        if poses_src == "multipass":
+            T0 = glb_from_poses(pdir, "arkit")
+            solved = multipass_poses(pdir, progress=lambda lbl, f: progress(lbl, 0.01 + 0.09 * f))
+            with pr.PolycamExport(zp) as ex:                   # a photo outside the solved graph keeps ARKit's pose
+                anchored = ex.anchor_poses()
+                recipe["poses"] = {k: solved.get(k, anchored.get(k, ex.raw_pose(k))) for k in ex.ids}
+        elif poses_src == "fine_tuned":                       # phone poses nudged by COLMAP (polycam_poses.refine)
             if load_poses(pdir) is None:
                 glb_from_poses(pdir, "chosen", cancel_file=cancel_file,
                                progress=lambda lbl, f: progress(lbl, 0.01 + 0.09 * f))

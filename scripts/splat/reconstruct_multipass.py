@@ -17,22 +17,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from namma.capture import multipass as mp  # noqa: E402
-from namma.core.jsonio import write_json  # noqa: E402
 
 MIN_CONNECTED = 0.95                                          # share of photos in the largest verified component
 
-
-def dump(path, poses):
-    write_json(path, {n: np.round(T, 9).tolist() for n, T in poses.items()})
-
-
-def load(path):
-    return {n: np.array(T) for n, T in json.loads(path.read_text()).items()}
 
 
 def main(argv=None):
@@ -63,28 +53,10 @@ def main(argv=None):
             log(f"pass {s} placed in pass 1's frame: {fit:.0%} of it within 10 cm")
         skip = set(a.exclude.read_text().split()) if a.exclude else set()
         names = [n for n in passes.views if n not in skip]
-        db = work / "database.db"
-        if not db.exists():
-            mp.match(passes, names, work)
-        components = mp.graph_components(db)
-        log(f"verified match graph: largest component {components[0]} of {len(names)}")
-        if components[0] < MIN_CONNECTED * len(names):
-            raise SystemExit("the photos do not connect into one space: not enough overlap between areas / passes")
-        mp.write_photos(passes, names, work / "images")
-        if not (work / "poses_graph.json").exists():
-            poses, report = mp.solve(passes, names, db, progress=log)
-            dump(work / "poses_graph.json", poses)
-            write_json(work / "poses_graph.report.json", report)
-        if not (work / "poses.json").exists():
-            graph = load(work / "poses_graph.json")
-            try:
-                poses, stats = mp.bundle(passes, graph, db, work / "images", work / "bundle", progress=log)
-            except ValueError as e:       # BA has no metric anchor; when it drifts, the LiDAR-metric graph is safer
-                log(f"bundle adjustment rejected ({e}); using the pose graph")
-                poses, stats = graph, {"bundle_adjustment": f"rejected: {e}", "poses": "pose graph"}
-            dump(work / "poses.json", poses)
-            write_json(work / "poses.report.json", stats)
-        poses = load(work / "poses.json")
+        try:
+            poses, _ = mp.solve_poses(passes, names, work, progress=log, min_connected=MIN_CONNECTED)
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
         inputs = work / "train"
         if not (inputs / "model" / "points3D.txt").exists():
             n = mp.write_inputs(passes, poses, names, inputs, voxel=a.voxel, max_points=a.max_points)

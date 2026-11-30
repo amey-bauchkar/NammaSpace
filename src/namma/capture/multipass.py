@@ -211,10 +211,48 @@ def propose_pairs(passes, names):
 
 
 def _colmap_env():
-    """COLMAP's ONNX models need the CUDA / cuDNN DLLs on PATH: NAMMA_CUDA_DLL_DIRS (os.pathsep separated)."""
+    """COLMAP's ONNX models need the CUDA / cuDNN DLLs on PATH: NAMMA_CUDA_DLL_DIRS (os.pathsep separated), else the
+    installed CUDA toolkit's bin and the splat environment's torch/lib (cuDNN), when they exist."""
     extra = os.environ.get("NAMMA_CUDA_DLL_DIRS")
-    if extra:
+    if not extra:
+        root = Path(__file__).resolve().parents[3]
+        found = [Path(os.environ["CUDA_PATH"]) / "bin"] if os.environ.get("CUDA_PATH") else []
+        found.append(root / "tools" / "splat-env" / "Lib" / "site-packages" / "torch" / "lib")
+        extra = os.pathsep.join(str(p) for p in found if p.is_dir())
+    if extra and extra not in os.environ["PATH"]:
         os.environ["PATH"] = extra + os.pathsep + os.environ["PATH"]
+
+
+def solve_poses(passes, names, work, *, progress=print, min_connected=0.95):
+    """match -> loop closure + pose graph -> bundle adjustment (kept only if it keeps the metric scale), each step
+    cached in `work`. -> ({name: 4x4 camera->world}, report)."""
+    import json
+    work = Path(work)
+    load = lambda p: {n: np.array(T) for n, T in json.loads(p.read_text()).items()}
+    dump = lambda p, P: p.write_text(json.dumps({n: np.round(T, 9).tolist() for n, T in P.items()}))
+    if (work / "poses.json").exists():
+        return load(work / "poses.json"), json.loads((work / "poses.report.json").read_text())
+    db = work / "database.db"
+    if not db.exists():
+        match(passes, names, work)
+    components = graph_components(db)
+    progress(f"verified match graph: largest component {components[0]} of {len(names)}")
+    if components[0] < min_connected * len(names):
+        raise ValueError("the photos do not connect into one space: not enough overlap between areas / passes")
+    write_photos(passes, names, work / "images")
+    if not (work / "poses_graph.json").exists():
+        graph, report = solve(passes, names, db, progress=progress)
+        dump(work / "poses_graph.json", graph)
+        (work / "poses_graph.report.json").write_text(json.dumps(report))
+    graph = load(work / "poses_graph.json")
+    try:
+        poses, stats = bundle(passes, graph, db, work / "images", work / "bundle", progress=progress)
+    except ValueError as e:              # BA has no metric anchor; when it collapses, the LiDAR-metric graph is safer
+        progress(f"bundle adjustment rejected ({e}); using the pose graph")
+        poses, stats = graph, {"bundle_adjustment": f"rejected: {e}", "poses": "pose graph"}
+    dump(work / "poses.json", poses)
+    (work / "poses.report.json").write_text(json.dumps(stats))
+    return poses, stats
 
 
 def colmap_step(name, logs, *args, timeout_s=6 * 3600):

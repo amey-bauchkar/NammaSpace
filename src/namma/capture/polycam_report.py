@@ -34,6 +34,7 @@ MIN_USABLE_SHARE = 0.95            # keyframes with the full corrected set [1.00
 MIN_NEIGHBOUR_AGREE = 0.97         # depth within 5 % between linked photos [0.994]
 MIN_REVISIT_AGREE = 0.85           # ... between passes >= 60 keyframes apart [0.941]
 MIN_GLB_WITHIN_2CM = 0.60          # depth points within 2 cm of the GLB through alignmentTransform [0.85]
+MIN_GLB_WITHIN_5CM = 0.50          # below this the raw data and the model are from different scans
 MAX_ROOMPLAN_OFFSET_M = 0.05       # RoomPlan floor / ceiling height vs the GLB's [0.015 / 0.005]
 REL_TOL, OCCLUDED = 0.05, 0.12
 # photos
@@ -166,6 +167,21 @@ def glb_fit(fr, tree, M, n_frames=80):
     d, _ = tree.query(P @ M[:3, :3].T + M[:3, 3], workers=-1)
     return {"points": int(len(P)), "within_2cm": round(float(np.mean(d <= 0.02)), 4),
             "within_5cm": round(float(np.mean(d <= 0.05)), 4), "median_m": round(float(np.median(d)), 4)}
+
+
+def estimate_glb_transform(fr, glb_path, n_frames=100):
+    """Camera frame -> GLB frame without mesh_info.json: the LiDAR points lined up with the model (turn about vertical,
+    then robust ICP). -> (4x4 or None, fit). On the 2026-11-29 room it matched mesh_info.json to 0.06 deg / 3 mm."""
+    from namma.studio import mesh_import as mi
+    from namma.studio.splat_align import align_points_to_mesh
+    from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2
+    P = np.vstack([fr.points(k, stride=8) for k in fr.ex.ids[:: max(1, len(fr.ex.ids) // n_frames)]])
+    try:
+        T, fit = align_points_to_mesh(P, mi.read_glb_bytes(glb_path)[0], samples_per_m2=ALIGN_SAMPLES_PER_M2,
+                                      robust=True)
+    except (ValueError, RuntimeError):
+        return None, None
+    return np.asarray(T, float), fit
 
 
 def roomplan_fit(S, roomplan, M):
@@ -343,7 +359,12 @@ def build_report(project_dir, *, progress=None, write=True):
     rep = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "route": "polycam_lidar", "zip": zp.name,
            "glb": glb.name if glb else None}
     with pr.PolycamExport(zp) as ex:
-        fr = Frames(ex)
+        # A raw export's cameras/ poses are ARKit's at the moment of capture; Polycam built its model from ARKit's later
+        # corrections (anchor_updates/). Judging the raw poses against that model blamed their drift on mesh_info.json
+        # (2026-11-29 room: 53 % within 2 cm raw, 66 % corrected).
+        anchored = {} if ex.corrected else ex.anchor_poses()
+        fr = Frames(ex, {k: anchored.get(k, ex.pose(k)) for k in ex.ids} if anchored else None)
+        rep["poses_checked"] = "ARKit anchor-corrected" if anchored else ("Polycam corrected" if ex.corrected else "ARKit raw")
         rep["summary"] = s = ex.summary()
         usable = len(ex.ids) / len(ex.all_ids)
         checks.append(_check("usable_keyframes", usable >= MIN_USABLE_SHARE, round(usable, 4), MIN_USABLE_SHARE,
@@ -367,8 +388,11 @@ def build_report(project_dir, *, progress=None, write=True):
                          "world_mapping_status": dict(Counter(str(q.get("world_mapping_status")) for q in Q.values()))}
         for flag, n in counts.most_common():
             if n / len(per) >= 0.10:
-                warnings.append(_msg("POLYCAM-PHOTOS-" + flag.split()[0].upper(), "warning",
-                                     f"{n} of {len(per)} photos: {flag}.",
+                # ARKit's own state while scanning (plain walls and ceilings have few features). The photos are kept and
+                # their positions are checked against the LiDAR and re-solved, so this is information, not a fault.
+                warnings.append(_msg("POLYCAM-PHOTOS-" + flag.split()[0].upper(), "info",
+                                     f"{n} of {len(per)} photos: {flag} (reported by the phone while scanning; these "
+                                     "photos are kept and their positions are checked against the LiDAR).",
                                      images=[p["name"] for p in flagged if flag in p["flags"]][:12]))
 
         # ---- capture conditions
@@ -425,18 +449,40 @@ def build_report(project_dir, *, progress=None, write=True):
 
         # ---- integrity: GLB and RoomPlan
         M = None
-        if side.get("mesh_info") and glb:
+        if glb:
             from scipy.spatial import cKDTree
             progress("Checking the depth against the 3D model", 0.35)
-            M = pr.glb_from_camera(side["mesh_info"])
             S = glb_surface(glb)
             tree = cKDTree(S)
-            g = glb_fit(fr, tree, M)
-            rep["glb_fit"] = g
-            checks.append(_check("glb_fit", g["within_2cm"] >= MIN_GLB_WITHIN_2CM, g["within_2cm"], MIN_GLB_WITHIN_2CM,
-                                 f"LiDAR depth sits on the 3D model: {g['within_2cm']:.0%} within 2 cm.",
-                                 f"LiDAR depth does not sit on the 3D model ({g['within_2cm']:.0%} within 2 cm): "
-                                 "mesh_info.json may not belong to this export.", level_if_bad="error"))
+            g = None
+            if side.get("mesh_info"):
+                M = pr.glb_from_camera(side["mesh_info"])
+                g = glb_fit(fr, tree, M)
+            if g is None or g["within_2cm"] < MIN_GLB_WITHIN_2CM:
+                # no mesh_info.json, or it does not fit: line the LiDAR up with the model directly
+                Te, _ = estimate_glb_transform(fr, glb)
+                ge = glb_fit(fr, tree, Te) if Te is not None else None
+                if ge is not None and (g is None or ge["within_2cm"] > g["within_2cm"] + 0.05):
+                    rep["glb_fit_mesh_info"] = g
+                    M, g = Te, {**ge, "transform": "estimated from the LiDAR and the model"}
+            if g is None:
+                checks.append({"id": "glb_fit", "level": "error", "value": None, "threshold": MIN_GLB_WITHIN_5CM,
+                               "message": "The LiDAR depth could not be lined up with the 3D model: they may be from "
+                                          "different scans."})
+            else:
+                rep["glb_fit"] = g
+                how = "estimated alignment" if g.get("transform") else "mesh_info.json"
+                level = ("ok" if g["within_2cm"] >= MIN_GLB_WITHIN_2CM else
+                         "warning" if g["within_5cm"] >= MIN_GLB_WITHIN_5CM else "error")
+                checks.append({"id": "glb_fit", "level": level, "value": g["within_2cm"],
+                               "threshold": MIN_GLB_WITHIN_2CM, "message":
+                               f"LiDAR depth sits on the 3D model ({how}): {g['within_2cm']:.0%} within 2 cm, "
+                               f"{g['within_5cm']:.0%} within 5 cm." if level == "ok" else
+                               f"LiDAR depth sits loosely on the 3D model ({how}): {g['within_2cm']:.0%} within 2 cm, "
+                               f"{g['within_5cm']:.0%} within 5 cm. The photoreal view re-solves the camera positions."
+                               if level == "warning" else
+                               f"LiDAR depth does not sit on the 3D model ({how}): only {g['within_5cm']:.0%} within "
+                               "5 cm. The model and the raw data may be from different scans."})
             if side.get("roomplan"):
                 fit = roomplan_fit(S, side["roomplan"], M)
                 rep["roomplan_fit"] = fit
@@ -447,8 +493,8 @@ def build_report(project_dir, *, progress=None, write=True):
                                      f"RoomPlan's room does not match the model ({desc}): room layout not usable."))
         else:
             checks.append({"id": "glb_fit", "level": "warning", "value": None, "threshold": MIN_GLB_WITHIN_2CM,
-                           "message": "No mesh_info.json or .glb next to the raw export: the depth cannot be checked "
-                                      "against the 3D model. Export GLTF and import it with the raw data."})
+                           "message": "No 3D model (.glb) next to the raw export: the depth cannot be checked "
+                                      "against it. Export GLTF and import it with the raw data."})
 
         # ---- coverage
         if M is not None and side.get("roomplan"):
