@@ -1245,3 +1245,8 @@ Two faults: (1) v3c's 60_texture still held the old splat, so Publish / Set scal
 splat and walk limit, a test label reached the site. Python 573 passed, 25 skipped, 1 failed in the full run
 (test_scan_challenger private launch; 4 passed alone, with and without this change). Not run: web tests, browser check
 of the published site, Set scale. v2 and v3 still hold the old splat in 60_texture (not fixed).
+
+## Merge of origin/merge/main-into-gpu-fidelity f6b0a55 (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+No conflicts. Python 601 passed, 26 skipped; web 45 passed, 8 skipped (no built site). v3c publish retested on a copy
+with the merged package builder: same splat and walk limit. Not run: browser checks, GPU training. No blockers.
