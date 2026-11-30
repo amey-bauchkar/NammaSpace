@@ -21,6 +21,7 @@ clusters through the walk), sha256 44df9063... . Dev photos were used for every 
 | Old run's ("fine_tuned", COLMAP nudged) | 18.87 | 20.81 | 21.62 | 0.505 | 0.475 |
 | New pose graph (anchors + 3,918 LiDAR loop closures) | 19.06 | 21.29 | 22.42 | 0.486 | 0.482 |
 | **New, bundle adjusted, rescaled to the graph** | **19.50** | **21.81** | **22.72** | **0.457** | **0.533** |
+| Same, PromptDA depth prior instead of LiDAR (714 of 724 photos) | 19.41 | 21.71 | 22.75 | 0.458 | 0.540 |
 | Same, SH degree 1 instead of 3 | 19.38 | 21.66 | 22.55 | 0.467 | 0.540 |
 
 The old poses' dev cameras were solved by COLMAP from those same photos; the new ones were placed without their
@@ -41,6 +42,5 @@ Commands: `runs/jana/run_posetest.ps1`; trainer flags as in the table plus `--st
 
 ## Not run
 
-- PromptDA depth priors (weights downloaded and verified; running blocked, see AFE audit).
 - Blur-aware training, native-resolution crops (photos are only 1024 x 768, the trainer's native size already).
 - Block training (one model fits).

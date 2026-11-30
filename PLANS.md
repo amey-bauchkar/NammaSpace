@@ -1145,3 +1145,6 @@ contention (pass alone); web 44 passed, 8 skipped; splat env 14 passed. Blockers
 refused), VGGT (gated: Hugging Face sign-in + terms), AnchorSplat (torch 2.1 / CUDA 11.8 cannot run on this GPU).
 Reports: docs/execution/{AFE_COMPLETENESS_AND_MODEL_AUDIT,LATEST_ROOM_FORENSIC_REPORT,
 RECONSTRUCTION_FIXES_AND_EXPERIMENTS,FINAL_FULL_DETAIL_QUALITY_REPORT}.md; state AFE_RECONSTRUCTION_STATE.json.
+PromptDA (2026-11-30, after approval): deps in tools/promptda/deps, genuine GPU inference on 724 room photos (714 passed
+the LiDAR check); as the depth guide it made no measurable difference (21.71 dB / LPIPS 0.458 vs LiDAR 21.81 / 0.457,
+8k steps). Kept opt-in: scripts/depth/promptda_frames.py.
