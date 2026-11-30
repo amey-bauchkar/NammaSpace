@@ -174,3 +174,8 @@ All-zero SHA-256 values in the examples are **placeholders**. A test confirms th
   (A*, no corner cutting, goal snap <= 1 m, start never moved silently) so a PUBLISHED static site can plan walking
   paths without a server. The Studio keeps using the Python planner + independent validator.
 - Compatibility: packages without the field load as before (the path button stays hidden on static sites).
+
+## 2026-11-30: IF-13 `appearance.splat.capture_xz`
+
+Additive and optional. The package builder has written it since ad102da, but the schema did not list it, so any rebuild
+or publish of a splat with photo positions failed validation. No version bump (same treatment as `shown_by_default`).

@@ -578,7 +578,12 @@ SCHEMAS["IF-13"] = schema("Studio scene package (scale-free model frame)", "IF-1
                                               "method": {"type": "string"},
                                               # additive, optional (2026-11-17): false = viewers start on the mesh
                                               # and show the splat only on request (a splat known to be poor)
-                                              "shown_by_default": {"type": "boolean"}},
+                                              "shown_by_default": {"type": "boolean"},
+                                              # additive, optional (2026-11-30): where photos were taken on the
+                                              # floor plan [x, z]; the viewer keeps the walking camera near them
+                                              "capture_xz": {"type": "array", "items": {
+                                                  "type": "array", "minItems": 2, "maxItems": 2,
+                                                  "items": {"type": "number"}}}},
                                "additionalProperties": False}},
                        "additionalProperties": False},
         "eye_height_units": {"type": "number", "exclusiveMinimum": 0,

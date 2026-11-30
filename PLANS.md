@@ -1171,3 +1171,20 @@ v3 -> projects/3d-scan-2026-11-29-v3c-23d387: 388 splats removed, 6344 discs (1.
 LPIPS cf 0.3244 -> 0.3250, PSNR cf 21.61 -> 21.65, holes 0.0013 -> 0.0007; close-ups: black see-through patches on the
 ceiling are filled, frames intact. Mesh fit 74.1 %, viewer self-test 10/10. Tests: test_clean_fill 2 passed (splat
 env). Not done: SuperSplat touch-up by hand (needs the user), areas the mesh itself does not cover stay empty.
+
+## Round 2 abstract PDF (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+submission_round2/ (abstract.html, print.sh, 5-page PDF; contains home photos, not committed). New measurement on v3c's
+route grid with web/js/routePlan.js in Node: 200/200 random pairs in the largest walkable region, 196/200 over all free
+cells, 0 path segments outside free cells, 11.9 m2 walkable. No test suite run (no code changed). Not checked: browser
+route display, POIs (v3c has none), visible-window fps, tape scale. Blockers: team details, capture provenance, live app
+and video links; the published demo is the older iPhone 14 room.
+
+## v3c can be published (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+Two faults: (1) v3c's 60_texture still held the old splat, so Publish / Set scale would have replaced the new one;
+(2) IF-13 lacked appearance.splat.capture_xz, so a rebuild failed. Fixed: schema + test; v3c 60_texture now matches
+90_package (90_package untouched; backup runs/jana/backup_v3c_before_texture_fix). Publish tested on a copy: same
+splat and walk limit, a test label reached the site. Python 573 passed, 25 skipped, 1 failed in the full run
+(test_scan_challenger private launch; 4 passed alone, with and without this change). Not run: web tests, browser check
+of the published site, Set scale. v2 and v3 still hold the old splat in 60_texture (not fixed).
