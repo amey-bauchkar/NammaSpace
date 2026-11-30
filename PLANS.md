@@ -1,5 +1,16 @@
 # Fidelity programme execution
 
+## Execution ownership transferred — 28 November 2026
+
+The user now wants ALL remaining implementation and validation on the friend's
+machine, including tasks that could run on this Intel laptop. Use
+docs/handoff/START_HERE.md, CONTINUE_PROMPT.md and REMAINING_WORK.md plus the
+portable pack's STATE.json/manifest. This is not a GPU-only handoff. Existing
+private captures, local source changes and in-progress experiments are preserved;
+the pack does not authorise their external upload. The original DISK process is
+left running and cannot migrate; obtain its eventual output or record a distinct
+replacement trial on the receiving machine. Do not restart completed milestones.
+
 ## Active continuation — full-scene evidence and regional AI
 
 Read docs/phase_reports/FULL_SCENE_AND_AI.md before resuming. Chrome work is
@@ -818,7 +829,7 @@ Final test (opened once, 120 views): colour-fitted PSNR 20.94, LPIPS 0.471. Pyth
 passed, 8 skipped; trainer tests with PyTorch 12 passed, 1 not runnable. Full report:
 HP_OMEN_RECONSTRUCTION_AND_FIDELITY_REPORT.md. Blocker: the laptop's hardware is untested after two hard resets.
 
-## mesh_info.json optional for the photoreal view (2026-11-29, branch hp-omen/gpu-fidelity, uncommitted)
+## mesh_info.json optional for the photoreal view (2026-11-29, branch hp-omen/gpu-fidelity)
 
 Without mesh_info.json the corrected-frame -> GLB transform is estimated from the LiDAR depth and the original GLB
 (labelled as estimated in splat.json); the Studio import dialog no longer lists the file. With the file: unchanged.
@@ -826,3 +837,289 @@ Targeted tests (splat_lidar, splat, polycam bridge/report/exports): 44 passed, 3
 Real scan 3d-scan-2026-11-29 (file hidden in memory only, CPU, 92 s incl. both calls): estimate differs from Polycam's
 transform by 0.25 degrees and 1.4 cm at the origin. Not run: GPU training end to end, browser check of the dialog.
 Limit: a near-symmetric room could be placed turned round. Machine: RTX 5060 Laptop GPU (not used).
+
+### NYC visual validation
+
+The 990-photo NYC archive matches the publisher's undistorted RGB release.
+Both local variants use the same public COLMAP camera frame and 960
+training views, with 30 development images excluded from training.
+The 2,000-step RTX 4050 baseline scored 20.51 dB on eight diagnostic
+views. Visual comparison against the corresponding photos showed blur
+and distortion around the sofa, hallway shelving and bed. On all 30
+development views the 16,000-step bounded-splat run with native-resolution
+crops improved mean PSNR from 20.27 to 24.96 dB, improving every view.
+Its 691,745-row model exports to a 12.1 MB SPZ with all rows retained.
+The hallway and living room look sharper. The sofa corner, sink and
+bedding still show blur or ghosting. A denser 24,000-step absgrad pass is
+underway for the same comparison. The corrected Kaggle job is queued.
+The SPZ loaded all 691,745 splats in three headless Chrome views on the
+RTX 4050. The published sparse reference also shows uneven support.
+The hardest sofa and bed views each have 244 triangulated observations
+and 11 empty cells on a 6 × 4 image grid. The stronger living-room view
+has 2,387 observations and no empty cells. This motivates checking
+training-only dense stereo support if the denser splat pass leaves gaps.
+This public camera reference also includes the development observations,
+so these development measurements do not establish final-test quality.
+
+The 24,000-step RTX 4050 run and a separate COLMAP stereo experiment are
+in progress. The stereo input contains 13 training views near the sofa
+and 20 near the bed. It uses the publisher's camera frame and excludes
+all 30 development photos. Stereo depth comes from image matching.
+Candidate seed points will be checked against color and depth in at
+least three training views before a model comparison. No stereo quality
+results or final-test observations have been recorded. The Kaggle retry
+was still queued on the latest CLI check.
+
+Six native-resolution development crops improved in both PSNR and SSIM
+on the 16,000-step model. The sofa table went from 15.22 to 18.23 dB,
+the cushions from 15.76 to 19.54 dB and the headboard from 17.79 to
+19.72 dB. Direct visual review still showed a smeared tabletop, missing
+cushion texture and missing headboard slats. The sofa COLMAP fusion
+returned zero points with the sparse overlap graph omitted. Reprojecting
+the filtered stereo depth gave 371,573 samples whose depth and color
+agree in at least four training cameras. Distance and voxel filters kept
+25,000 new seeds. Their projection occupied 3,592 of 5,184 coarse cells
+in the sofa review view when added to observed tracks, up from 171 cells
+with tracks alone. Recorded on the RTX 4050. This coverage diagnostic
+does not test occlusion or train-view generalization. A 400-step add-on
+layer with frozen parent splats is running for the actual visual test.
+
+The 400-step sofa layer finished on the RTX 4050 with 13 training views,
+25,000 added rows and all 691,745 parent rows verified byte-identical.
+It modestly improved the cushion crop from 19.54 to 19.98 dB. The table
+went from 18.23 to 18.18 dB. Visual inspection found a clearer table leg
+alongside new speckling and a still-blurred tabletop. Across the 30
+development views, mean PSNR moved from 24.9644 to 24.9548 dB. Five
+views improved and the worst regression was 0.28 dB. Keep the original
+16,000-step export as the current best. A matched add-on experiment is
+testing bounded opacity adjustments on splats within 0.075 reconstruction
+units of the new points. A separate bed review is awaiting stereo depth.
+No final-test checks were run.
+
+Allowing nearby opacity changes recovered a small amount of table detail
+and kept the whole-scene 30-view score at 24.9593 dB. The 400-step
+surface-aligned variant also used the linked training-only sparse graph.
+With 3,769 shared sofa tracks, COLMAP fusion produced 204,191 points.
+Depth and color agreement kept 198,683 before voxel and distance
+filtering. All 25,000 exported seeds have valid normals. The resulting
+sofa candidate kept parent geometry fixed and changed opacity on 23,274
+eligible parent splats. The cushion crop improved from 19.54 to 20.45 dB
+and from 0.526 to 0.542 SSIM. The table gained 0.06 dB and remained
+visibly blurred. Whole-scene mean was 24.9595 dB, with five of 30
+development views improved. The original export remains the release
+candidate. Against estimated stereo on 13 training views, depth within
+5% improved from 73.15% to 76.54% of eligible pixels. This is a training
+diagnostic in COLMAP units, with no sensor measurements or independent
+depth ground truth. A matched depth-supervised appearance pass is
+queued locally. Linked bed fusion on 20 cameras produced 280,447 points
+and 25,000 validated seeds with normals. Bed visual comparison is pending.
+
+The first bed layer gained 0.27 dB at the headboard and 0.05 dB on
+linens, but 30-view mean fell to 24.9091 dB. The worst affected doorway
+view lost 1.27 dB and showed new speckling on the floor and wall.
+Review of the original 20 training photos showed many aimed at the
+adjacent dresser or floor. Reprojection of 530 training stereo seeds
+identified 13 previously unused training photos in the top 20 ranked
+views. A visual contact sheet confirmed their headboard coverage. The
+new 18-view headboard run uses 11 of those and 5,582 shared sparse
+tracks at 1,300 pixels. Seed selection is restricted to the headboard
+and its immediate surround in the existing COLMAP frame.
+
+Adding estimated stereo depth at weight 0.25 to the matched sofa pass
+increased training depth agreement from 76.54% to 80.36% within 5%.
+It lowered 30-view mean PSNR from 24.9595 to 24.9365 dB and lowered the
+table crop to 18.10 dB with visible smearing. Do not promote it. The
+16,000-step Studio export remains the current best. The 24,000-step
+run passed step 8,250 and Kaggle was still queued at the last check.
+Hardware was the local RTX 4050. No final-test observations were read.
+
+The Spark preview loaded all 691,745 rows from both PLY and SPZ in
+hardware-accelerated headless Chrome on the RTX 4050. Six paired
+development views showed 33.51–36.78 dB agreement between the browser
+renders. Their visible blur and ghosting recur in both formats. The
+SPZ advanced 0.38 COLMAP units on real W input through the doorway,
+with no browser exceptions. This was a splat preview navigation check.
+A fresh export decoded to finite values with identical decompressed
+SPZ content and at most 0.0001221 COLMAP units of axis quantization.
+Automated full-row export, six high-resolution crops and six Spark
+views are queued for the 24,000-step run as soon as its PLY is ready.
+
+Ranking the table visibility of training photos projected 608 supported
+seeds and suggested 12 previously unused views among the top 20. Their
+contact sheet shows the strongest views were already used. The added
+angles mostly show the table small or near the edge of the frame. This
+is a coverage diagnostic. The headboard stereo run has more useful new
+training views and remains active. No final-test observations were read.
+
+The 18-view headboard run finished on the RTX 4050. COLMAP fused
+455,509 points and 451,474 passed three-view depth and color agreement.
+The first depth bounds kept 4,635 oriented seeds. The headboard crop
+improved to 20.56 dB and showed previously missing slats. The stereo
+strip medians showed the right side was closer, so a local reciprocal
+depth fit kept 5,150 oriented seeds across the angled headboard.
+At matched 400 steps the refined crop reached 20.84 dB and 0.766 SSIM,
+from 19.72 dB and 0.758. The two affected bedroom development views
+gained 0.20 and 0.29 dB. The doorway PSNR matched the baseline and the
+30-view mean rose from 24.9644 to 24.9808 dB. Visual review shows slats
+along more of the rail, with blur and waviness remaining. All 691,745
+parent splat positions and geometry fields were preserved, with local
+opacity changes on 906 parent rows. The 696,895-row SPZ round-tripped
+with finite fields and no filter removals. Hardware-accelerated Chrome
+loaded all 696,895 rows from both files in six matched views. The SPZ
+advanced 0.37 COLMAP units on W input, with zero browser exceptions.
+The six PLY-to-SPZ browser comparisons ranged from 33.51 to 36.78 dB.
+This is the current best verified development export. The 24,000-step
+run passed 12,250 steps. No final-test evaluations were run.
+
+The denser local run entered native-resolution crop training and passed
+14,500 of 24,000 steps. The fixed 12,000-step private Kaggle T4 job
+transitioned from queued to running. Its output watcher checks the
+downloaded PLY digest and 30-photo development split before rendering
+comparisons. For the kitchen, 122 nearby tracked points ranked 24
+training photos. Visual review confirmed clear sink and faucet views
+from both sides of the counter. The opt-in local stereo pass is running
+on 18 selected views with 5,827 shared sparse tracks. Render comparisons
+against the verified headboard candidate are queued. No new visual or
+final-test results have been recorded for these runs.
+
+The best verified headboard SPZ was also reviewed at 20 synthetic Spark
+camera positions across the bedroom, doorway, kitchen and sofa. All 20
+frames rendered and all 696,895 splats loaded. The recovered slats stay
+visible when moving sideways. The doorway progresses into the bedroom
+without new speckling. The tabletop still changes shape under parallax,
+and the sink and bedding still lose fine structure. These are development
+viewpoint offsets without corresponding source photos. A 30-photo review
+of the 24,000-step checkpoint is queued directly against this headboard
+candidate in addition to the high-resolution and browser checks.
+
+The sink pass fused 256,811 points on 18 views, of which 249,025 passed
+three-view color and depth agreement. The local gate retained 6,723
+oriented seeds. A 400-step layer on the verified headboard candidate
+preserved parent geometry, with 17,278 nearby parent opacity adjustments.
+The sink crop rose from 22.77 to 23.34 dB and 0.749 to 0.784 SSIM. Four
+kitchen views gained 0.06–0.16 dB and no development view lost PSNR.
+The mean across 30 views rose from 24.9808 to 24.9973 dB. Visual review
+shows a clearer sink rim and counter boundary, with a blurred drain.
+The 703,618-row SPZ passed finite full-row decode, six paired Chrome
+views, forward browser input and 20 synthetic viewpoint renders on
+the RTX 4050. This is the current best verified NYC development export.
+The denser run passed 17,250 of 24,000 steps. No final-test observations
+were opened.
+
+A localized desk pass is underway on the RTX 4050. Starting from 23
+tracked points near the desktop, the coverage check ranked 24 training
+photos. Visual review excluded views where the desk was behind a wall.
+The selected 18 photos share 4,122 sparse tracks. COLMAP stereo and a
+400-step local appearance layer will be compared with the 703,618-row
+sink and headboard model on the same 30 development views and native
+desk crop. The 24,000-step run and private Kaggle T4 worker are active.
+
+The desk pass fused 394,067 stereo points, with 390,475 agreeing in at
+least three training views. The local gate kept 5,712 oriented seeds.
+A 400-step appearance layer preserved parent geometry and adjusted
+1,780 nearby opacities. The desk crop rose from 18.19 to 18.38 dB and
+from 0.743 to 0.794 SSIM. The full desk view gained 0.15 dB and the
+largest drop across the 30 views was less than 0.001 dB. Whole-scene
+mean rose from 24.9973 to 25.0022 dB. Render review shows better desk
+edges and cable detail, with soft desktop objects and ghosted bedding.
+The 709,330-row PLY and SPZ loaded completely in six paired Chrome
+views on the RTX 4050 with no exceptions. This export is the best
+verified development candidate so far. No final-test views were read.
+
+Both whole-scene jobs finished. The private Tesla T4 run trained 12,000
+steps on 960 photos. Its downloaded PLY passed the SHA-256 and exact
+development-split checks. Its 537,899-row SPZ decoded fully, and its
+30-view mean was 25.2321 dB. The local 24,000-step RTX 4050 run retained
+1,107,354 splats and reached 25.4675 dB. Compared with the 709,330-row
+regional model, the dense run improved PSNR on all six native crops.
+Its desk crop retained a lower SSIM (0.744 vs 0.794), and direct visual
+review found missing headboard slats and a blurred table and sink drain.
+
+Development view DSC02921 exposed a strong hallway haze in the gsplat
+render. A near-plane sweep and screen-footprint inspection identified 34
+offscreen Gaussians with very large projected footprints. Reducing only
+their Gaussian widths to 45% preserved the parent count, centres,
+orientations, colors and opacities. The hallway rose from 19.81 to 27.96
+dB, with no material regression on the other 29 development views. Mean
+PSNR rose to 25.7392 dB. Spark already showed much less haze in the raw
+dense export. The corrected SPZ retained 1,107,354 finite rows and passed
+seven paired Chrome views, forward input, and 25 synthetic-offset
+frames on the RTX 4050. This is the best verified NYC development export.
+The scheduled follow-up resumed the refinement by testing the desk,
+headboard and a restricted sofa-table layer on this dense parent.
+No final-test views were opened.
+
+On the dense parent, three independently evaluated stereo layers
+improved the desk, the headboard and the sofa-table crops. Their 5,156
+parent-opacity edits were disjoint and their added rows totaled 12,679.
+The merged model preserved all other parent parameters. Its 30-view mean
+was 25.7555 dB with essentially unchanged performance off the affected
+regions. A fourth 400-step kitchen layer on the merge improved the sink
+crop from 24.34 to 24.66 dB and SSIM from 0.784 to 0.809. The resulting
+1,126,756-row model averaged 25.7680 dB over the 30 development views.
+Compared with the previous 709,330-row verified regional model, 26
+views improved, with the four drops between 0.001 and 0.872 dB. The
+portable 20.6 MB SPZ retained every row and loaded all rows in seven
+Chrome views with no exceptions on the RTX 4050. The source evidence
+still shows lost sink-drain definition, blur at the sofa table, and
+limited fidelity in small desktop items. No final-test views were used.
+
+## Scan 1 joined unattended appearance comparison (2026-11-29)
+
+Implemented the opt-in Studio comparison, private variant packaging for the normal viewer, measured-depth and local image checks, bounded GPU training, checkpoint recovery and baseline retention. The local RTX 4050 completed 24,000 steps on 759 training photos in 1,474 seconds. The 800,000-Gaussian reconstruction lost on all 14 development views. The shipped model scored 18.12 dB in gsplat and 17.79 dB in Studio, versus 14.92 and 15.04 dB for the challenger. A separate regional colour correction gained 0.00019 dB in gsplat. The shipped walkthrough remains active. Independent same-room evaluation and production promotion remain open.
+
+Validation included 566 Python tests passing and 22 skipped in Studio Python, 52 web tests passing, the original walkthrough's 10 browser checks passing, 56 fixed-camera browser renders including a repeat control, and a separate checkpoint recovery regression passing in the existing torch environment. A real CUDA fixture resumed from step 9. Earlier broad-suite runs encountered fixture setup and low-disk failures. The full rerun passed after the temporary photo cache was released. The phase report records capture provenance, protocol changes and hardware.
+
+The six Studio editing and measurement checks passed on a private physical copy of Scan 1. A second real button-to-result run on Scan 2 finished 24,000 steps, rejected the candidate for coverage and local image regressions, and retained its original package. Its 20 development views produced 60 browser renders including a repeated shipped control. Both projects' original package snapshots matched after evaluation. See `docs/phase_reports/SCAN_1_JOINED_APPEARANCE.md`.
+
+The NYC Studio walkthrough now uses a floor normal fitted to training-view COLMAP observations for display orientation. The dominant near-horizontal plane below the cameras had 99,952 inliers at 0.035 reconstruction units. Chrome on the RTX 4050 workstation passed four checks for the transformed floor normal, full splat count, level starting pitch and reset. No final frames were opened for this correction. The SPZ stays in its original reconstruction frame.
+
+## NYC ceiling completion baseline
+
+Confirmed extensive smeared ceiling appearance near a visible light in a private Studio render on the RTX 4050 workstation. In existing training data, 2 of 960 optical axes point upward by at least 25 degrees. This describes camera aim and does not measure ceiling coverage near the frame edges. In a local sparse-point diagnostic using training-view tracks, the largest near-horizontal fit above the capture path had 1,586 inliers within 0.022 model units. Its occupancy grid contained 244 observed cells at 0.08 model units per cell. After a two-cell closing and one-cell exclusion around observed cells, the largest enclosed gap covered six cells. This first geometry-only attempt did not identify support for a broad ceiling patch. Fixture preservation and registered-photo visibility remain untested. Keep the render and inputs private. No final-test observations were opened and no candidate was applied.
+
+## NYC ceiling visibility development audit
+
+A CPU audit on the RTX 4050 workstation found 14 candidate cells in 10 regions, with 293 projections in 129 training photos. Six report checks passed. The best-covered cell included wall or trim pixels across source views. The job abstained on all patches pending full-footprint visibility and fixture masking. GPU inference, viewer comparison, benchmark and final evaluation were skipped. Private reports are under scratch/nyc-ceiling-visibility-v1. See docs/phase_reports/NYC_CEILING_VISIBILITY.md.
+
+## NYC entrance ceiling preview
+
+Installed an opt-in local estimated patch. Three entrance comparisons showed about 39% lower projected-photo error. The fixture and pixels outside the footprint stayed within the one-level render-repeat variation. Three masked-photo trials, four registered-camera controls, three entrance comparisons, four installed-viewer checks and 52 web tests ran on the local RTX 4050 workstation with CPU fitting. Room-wide automation, performance benchmarking, GPU training and final evaluation were skipped. Manual development annotations and the short supported camera path limit transfer. See docs/phase_reports/NYC_CEILING_ESTIMATE.md.
+
+## NYC entrance ceiling revision after walkthrough review
+
+The installed small disk changed 0.19% of the starting viewport at a threshold of 10 levels in any RGB channel. A replacement uses five private registered development photos, manually traced paint boundaries, the existing trim height, and bounded continuation across gaps. Triangles fade near the trim and have a fixture exclusion. The local preview remains opt-in and fades away from the entrance. Its SHA-256 is 8e8fc8e988e6091feec508dadbf33b45f521e295d2e1eca79a750445cfb1ddb5. The original SPZ digest matched the prior inventory, and the earlier overlay remains on disk.
+
+On the RTX 4050 workstation, CPU generation and five Chrome comparisons gave changed viewport shares of 12.38%, 10.83%, 15.16%, 5.95%, and 0% (outside the enabled area). The central lamp sample had zero difference wherever visible. Maximum rollback discrepancy was one RGB level. Three installed-link checks and 52 web tests passed. These percentages measure visibility. Room-wide automatic segmentation, independent final evaluation, training and a device performance benchmark were skipped. The outer part of the overhead view still shows some original smear. No final-test frames were opened. Private evidence lives in scratch/nyc-ceiling-surface-v3.
+
+## Automatic ceiling development preview
+
+NYC: local CPU inference on 960 photos, 36 proposed regions, 18 two-angle photo comparisons, five candidates passing individual gates, two distinct surfaces installed after combined review. Actual installed changes across four walking viewpoints were 7.15%, 0.13%, 0.53% and 0.15%. Large dark defects remain; three viewpoints show little benefit. The two-height synthetic mesh test passed. Scan 1 joined and Kitchen sharp had zero qualifying mesh openings. Web tests: 52 passed. Hardware: local RTX 4050 workstation, separate CPU ONNX environment. No final-test observations accessed. Universal repair, independent evaluation and performance benchmarking remain unverified. See docs/phase_reports/AUTOMATIC_CEILINGS.md.
+
+## Background-visible ceiling gaps
+
+Confirmed the left kitchen voids by switching Studio's scene background at identical camera poses and measuring the pixel response. The optional job now projects connected transparent areas from offset views onto each verified ceiling plane, bounds continuation by distance to observed ceiling colors, and renders the inferred color behind the splats. The source model and navigation are preserved. Remaining wall and ceiling texture smear can still be seen. Filled color is an estimate.
+
+On the local RTX 4050 workstation, two regions passed eight before/after background-response checks across four walking poses and sideways offsets. Zero opaque pixels exceeded the eight-level change threshold in these checks. At the two installed kitchen angles, 17,533 and 14,716 near-background pixels were identified in the left-side ceiling window; zero of those pixels remained near background after enabling the layer. Both toggle restoration checks passed; all 52 web tests passed. Private evidence is in scratch/ceiling-black-fixed. Selected asset 18b434d1cf00324c6fa6298bc382171e6a28f8284d443d1eebdc77a43e869557. Other rooms, arbitrary camera positions, independent final observations and real ceiling texture in unseen regions were not verified.
+
+## Scene-wide estimated ceilings in Studio
+
+The previous backing faded with distance from a reviewed camera segment. The new opt-in “Estimate all ceilings” control builds a stationary underside across supported overhead regions in the model frame. It samples upper surfaces and nearby colors from splats or the appearance mesh. The same estimator runs on each model without hand-placed regions. Scene assets, collision, camera coordinates and scale are preserved. The estimated layer can be hidden at any time.
+
+On the local Windows RTX 4050 workstation, Chrome exercised 12 upward views from six NYC development camera positions and two upward mesh views in Scan 1. At the two angles showing the largest opening, 31.2% and 25.5% of the sampled viewport crop matched the dark background within eight levels per channel. All those pixels left the near-background range when the estimate was enabled. Two additional NYC angles contained 0.5% and 0.4% near-background pixels, likewise covered. Remaining angles had less than 0.05% near-background pixels. Both mesh views exercised loading and toggling, with too little missing area to assess repair quality. All 14 toggle restoration checks passed (under 1% of crop pixels differing by more than eight levels). No browser exceptions. All 52 web unit tests passed. Private same-pose comparisons and the development camera protocol are under scratch/scene-ceiling-review and scratch/scene_ceiling_review.py.
+
+Unseen fixtures and real texture cannot be verified from these comparisons. The estimator assumes an indoor +Y-up scene with a locally supported upper surface. Stacked floors, atria, sparse empty rooms, false coverage near windows and other device performance remain unvalidated. Independent final observations were left sealed.
+
+## Flat painted ceiling layer
+
+The scene-wide control now fits one horizontal opaque finish per detected connected ceiling region. The interior footprint spans enclosed gaps, adjacent elevations have vertical returns, and a lit midtone from local overhead samples supplies the paint. The layer participates in depth testing and can cover photographed fixtures that lie behind the fitted plane. Hide it to see the original capture.
+
+Development verification on the Windows RTX 4050 workstation used 12 upward NYC views at six camera positions and two Scan 1 mesh views. Both installed layers used opaque depth-writing materials. All 14 on/off restoration checks passed, with no browser exceptions. The two largest measured NYC openings occupied 31.2% and 25.5% of the cropped viewport before enabling the layer. All near-background pixels within those openings were covered. Scan 1 had negligible near-background area in the two checked views. All 52 web unit tests passed, zero skipped. Private comparison frames and the protocol are in scratch/flat-ceiling-painted and scratch/painted_ceiling_review.py. Unseen rooms, stacked floors, true paint matching and independent final observations were not evaluated. No validation blocker on the two installed models.
+
+## Merge of origin/main into the HP Omen branch (2026-11-30, branch merge/main-into-gpu-fidelity)
+
+Merged origin/main 3d2a294. Conflicts: PLANS.md (both kept), sceneViewer.js (both kept), train_splat.py (both resume
+methods kept; main's and ours each declared --checkpoint-every, now declared once). Python 571 passed, 21 skipped; web
+44 passed, 8 skipped; trainer + gate tests in the splat env 11 passed; GPU kill-and-resume passed for both methods; lab
+walkthrough loaded with no console errors. Not run: main's appearance comparison and ceiling-detection jobs; the other
+laptop's reported results (their data is not on this machine). Machine: HP OMEN, RTX 5060 Laptop GPU.

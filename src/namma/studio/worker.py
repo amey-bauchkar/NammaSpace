@@ -88,18 +88,62 @@ def start_queued_splat(a):
 def task_splat(a):
     from namma.studio.splat import make_photoreal
     work = Path(a.project_dir) / "runs" / a.run / "65_splat"
+    comparison = getattr(a, "compare_appearance", False)
+    if comparison:
+        from namma.studio.jobs import comparison_work
+        work = comparison_work(Path(a.project_dir), a.run)
     work.mkdir(parents=True, exist_ok=True)
     st = work / "status.json"
     cancel = work / "CANCEL"
-    cancel.unlink(missing_ok=True)
-    state = {"status": "running", "pid": os.getpid(), "started_at": timefmt.now_iso(), "label": "Starting", "fraction": 0}
+    if not comparison:
+        cancel.unlink(missing_ok=True)
+    state = {"status": "running", "pid": os.getpid(), "started_at": timefmt.now_iso(), "label": "Starting",
+             "fraction": 0, "comparison": comparison}
     write_json(st, state)
 
     def progress(label, frac):
         state.update(label=label, fraction=round(frac, 3))
         write_json(st, state)
     try:
-        if getattr(a, "native_frame", None) is not None:
+        if comparison:
+            import uuid
+            import re
+            from namma import PROJECT_ROOT
+            from namma.core.jsonio import load_strict
+            from namma.recon.runner import run_step
+            from namma.studio.splat import SPLAT_PYTHON
+            private = PROJECT_ROOT / "scratch" / "appearance-trials" / uuid.uuid4().hex
+            progress("Comparing the shipped splat and private GPU candidates", .05)
+
+            def training_progress(line):
+                step = re.search(r"step (\d+)/(\d+) loss", line)
+                if step:
+                    done, total = map(int, step.groups())
+                    progress(f"Training private candidate, step {done:,} of {total:,}", .1 + .7*done/total)
+
+            try:
+                run_step("appearance_trial", [SPLAT_PYTHON, PROJECT_ROOT/"scripts/splat/scan_challenger.py",
+                         a.project_dir, a.run, private, "--high-quality", "--checkpoint-dir", work/"checkpoints"],
+                         private.parent/(private.name+"-logs"), timeout_s=7*3600, cancel_file=cancel,
+                         follow=(private, "training*.log"), on_line=training_progress)
+            except Exception as exc:
+                failure = private/"failure.json"
+                if failure.is_file():
+                    raise RuntimeError(load_strict(failure)["error"]) from exc
+                raise
+            result = load_strict(private/"result.json")
+            progress("Checking the exported candidates at fixed Studio viewpoints", .85)
+            run_step("appearance_browser", [sys.executable, PROJECT_ROOT/"scripts/browser/appearance_comparison.py",
+                     a.project_dir, a.run, private, private/"browser"], private.parent/(private.name+"-logs"),
+                     timeout_s=1800, cancel_file=cancel)
+            trained = result["pilot"]
+            decision = trained["development_decision"] if trained["surface_decision"] == "pass" else trained["surface_decision"]
+            state["result"] = {"kind": "private_appearance_trial", "decision": result["decision"],
+                               "trained_delta_db": result["pilot"]["mean_delta_db"],
+                               "regional_delta_db": result.get("mean_delta_db"),
+                               "training_decision": decision,
+                               "experiment": private.name}
+        elif getattr(a, "native_frame", None) is not None:
             from namma.studio.native_job import train_native
             state["result"] = train_native(a.project_dir, a.run, a.native_frame, progress, cancel)
         else:
@@ -123,6 +167,7 @@ def main(argv=None):
     ap.add_argument("--max-frames", type=int, default=300)
     ap.add_argument("--stop-after")
     ap.add_argument("--native-frame", type=int)
+    ap.add_argument("--compare-appearance", action="store_true")
     a = ap.parse_args(argv)
     return {"ingest": task_ingest, "reconstruct": task_reconstruct, "splat": task_splat}[a.task](a)
 
