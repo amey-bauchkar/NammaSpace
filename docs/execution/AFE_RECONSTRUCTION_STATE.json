@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-30T06:25+05:30",
+  "updated": "2026-11-30T11:30+05:30",
   "branch": "merge/main-into-gpu-fidelity",
   "base_commit": "cba77f7",
   "hardware": "HP OMEN 16, NVIDIA GeForce RTX 5060 Laptop GPU 8 GB (the brief says RTX 5050; nvidia-smi reports 5060), Windows 11",
@@ -29,8 +29,37 @@
       "ply": "PSNR as given 19.90, colour-fit 23.03, pose-fit 27.01; LPIPS cf 0.378, pose 0.356; sharpness 0.558",
       "spz": "colour-fit 22.72, pose-fit 26.20; LPIPS cf 0.395, pose 0.376; sharpness 0.539",
       "note": "old model trained on all 802 photos including these dev photos (biased in its favour)"
+    },
+    "pose_test_8k": {
+      "old_poses": "cf 20.81 / LPIPS 0.505",
+      "graph": "21.29 / 0.486",
+      "ba_rescaled": "21.81 / 0.457",
+      "ba_sh1": "21.66 / 0.467"
     }
   },
-  "active_processes": "runs/jana/mp: reconstruct_multipass.py pose solve (matching)",
-  "next_action": "finish pose solve; train new model on runs/jana/mp/train; place dev photos; compare"
+  "active_processes": "reconstruct_multipass.py --check --afe on runs/jana/mp (validation of the one-command route)",
+  "next_action": "user review of the v2 model in Studio; for AFE acceptance, capture or reserve a larger held-out set",
+  "best_reconstruction": {
+    "project": "projects/3d-scan-2026-11-29-v2-23d387",
+    "ply": "runs/jana/full2/room.ply (sha256 55114f24...)",
+    "spz_sha256": "51b4eba6afc396ee3b48e28db03ac9a9e47c4af7758f39722449b2b827e744db",
+    "poses": "runs/jana/in_ba/poses.json (= runs/jana/mp/poses.json)",
+    "config": "40k steps, SH 3, cap 2.7 M, 2.4 M LiDAR seeds at 1 cm, DefaultStrategy, pose + appearance correction, depth weight 1.0"
+  },
+  "final_test": {
+    "opened": "2026-11-30 once, retired",
+    "results": "runs/jana/final/results.txt",
+    "new_spz": "LPIPS cf 0.379, pose 0.356, sharpness 0.68, PSNR cf 21.76",
+    "old_spz": "LPIPS cf 0.413, pose 0.395, sharpness 0.54, PSNR cf 22.95 (trained on these photos)"
+  },
+  "failed_experiments": [
+    "full SH3 cap 3.2 M: watchdog at checkpoint save (7.45 GB) and at 3.1 M splats (7.25 GB)",
+    "AFE runs 2-3: watchdog / my bugs, fixed",
+    "AFE run 4: 0 of 6 accepted (evidence too thin)"
+  ],
+  "blockers": [
+    "PromptDA inference: installing huggingface_hub + termcolor into tools/promptda/deps was refused by the permission check",
+    "VGGT: user must sign in to Hugging Face and accept the terms",
+    "AnchorSplat: needs CUDA 11.8 stack; no sm_120 kernels"
+  ]
 }

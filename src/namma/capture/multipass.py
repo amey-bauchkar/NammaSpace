@@ -411,14 +411,17 @@ def bundle(passes, poses, db, images, work, *, progress=print):
         colmap_step(dst, work / "logs", "bundle_adjuster", "--input_path", work / src, "--output_path", work / dst,
                     "--BundleAdjustment.refine_focal_length", 0, "--BundleAdjustment.refine_principal_point", 0,
                     "--BundleAdjustment.refine_extra_params", 0, "--BundleAdjustmentCeres.max_num_iterations", 100)
-    progress("bundle adjustment (CPU)")
-    tri("prior", "tri1", 12)
-    adjust("tri1", "ba1")
-    tri("ba1", "tri2", 4)
-    adjust("tri2", "ba2")
-    (work / "ba2_txt").mkdir()
-    colmap_step("convert", work / "logs", "model_converter", "--input_path", work / "ba2", "--output_path",
-                work / "ba2_txt", "--output_type", "TXT")
+    if (work / "ba2_txt" / "images.txt").exists():        # a finished BA from an earlier run of the same command
+        progress("bundle adjustment: reusing the earlier result")
+    else:
+        progress("bundle adjustment (CPU)")
+        tri("prior", "tri1", 12)
+        adjust("tri1", "ba1")
+        tri("ba1", "tri2", 4)
+        adjust("tri2", "ba2")
+        (work / "ba2_txt").mkdir()
+        colmap_step("convert", work / "logs", "model_converter", "--input_path", work / "ba2", "--output_path",
+                    work / "ba2_txt", "--output_type", "TXT")
     solved, stats = pp._read_model(work / "ba2_txt")
     from namma.recon.colmap import read_images_txt
     solved = {n: pp.colmap_to_arkit_c2w(v["R"], v["t"]) for n, v in

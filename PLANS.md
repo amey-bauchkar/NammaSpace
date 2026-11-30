@@ -1131,3 +1131,17 @@ Chrome, no exceptions. Lab full room and Scan 1 joined: 0.0-4.8 % of the screens
 The mottled ceiling stays (the layer sits above the splats). Scan 1 joined under a light: the layer cuts jagged streaks
 into the lamp. Layer left unchanged, off by default. Images (private): scratch/ceiling-review-hp2/. Not checked: NYC
 (not on this machine), stacked floors, atria, windows, visual sign-off by the user. No tests run (no code changed).
+
+## 2026-11-29 room: new camera solve, export fix, AFE end to end (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+New model: projects/3d-scan-2026-11-29-v2-23d387 (old project untouched). Cause of the old blur/ghosting: Studio's
+"fine_tuned" COLMAP poses (median 10 cm moves); the multipass solve (anchors + LiDAR loop closure + BA) gains 1.0 dB /
+0.048 LPIPS on identical training. SPZ export rounded SH to 4-5 bits (0.3 dB / 0.017 LPIPS); now 8 bits.
+Final test (39 photos, opened once; old model trained on them): LPIPS camera-fit 0.395 -> 0.356 (Studio SPZ),
+sharpness 0.54 -> 0.68, PSNR lower (old memorised the photos). Mesh within 5 cm 44 % -> 65 %.
+AFE: scripts/splat/afe_run.py, also via reconstruct_multipass.py --check --afe; on this room 9 regions found,
+6 tried, all rolled back (1-4 independent photos per region). Tests: Python 570 passed, 22 skipped, 3 errors under GPU
+contention (pass alone); web 44 passed, 8 skipped; splat env 14 passed. Blockers: PromptDA run (dependency install
+refused), VGGT (gated: Hugging Face sign-in + terms), AnchorSplat (torch 2.1 / CUDA 11.8 cannot run on this GPU).
+Reports: docs/execution/{AFE_COMPLETENESS_AND_MODEL_AUDIT,LATEST_ROOM_FORENSIC_REPORT,
+RECONSTRUCTION_FIXES_AND_EXPERIMENTS,FINAL_FULL_DETAIL_QUALITY_REPORT}.md; state AFE_RECONSTRUCTION_STATE.json.

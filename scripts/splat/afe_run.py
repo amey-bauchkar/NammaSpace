@@ -96,9 +96,12 @@ def detect(splat, train, *, every, min_views, threshold, pose_steps, log):
             if c >= 30:
                 flagged[k] = flagged.get(k, 0) + 1
                 weight[k] = weight.get(k, 0) + int(c)
+    photos = len(maps)
+    del params, maps, perceptual
+    torch.cuda.empty_cache()              # each repair loads its own copy of the splat on the same 8 GB card
     good = {k for k, n in flagged.items() if n >= min_views and n >= 0.5 * seen.get(k, n)}
     log(f"{len(seen)} cells seen, {len(flagged)} flagged at least once, {len(good)} consistently defective")
-    return good, weight, {"photos": len(maps), "threshold": cut, "cells_seen": len(seen), "cells_defective": len(good)}
+    return good, weight, {"photos": photos, "threshold": cut, "cells_seen": len(seen), "cells_defective": len(good)}
 
 
 def regions(cells, weight, max_side=2.0, margin=0.1):
