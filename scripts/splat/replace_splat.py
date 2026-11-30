@@ -25,7 +25,8 @@ from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2  # noqa: E402
 from namma.studio.splat_spz import ply_to_spz  # noqa: E402
 
 
-def replace(project, ply, new_id, title, init_T, method, *, min_opacity=MIN_SPLAT_OPACITY, shown_by_default=True):
+def replace(project, ply, new_id, title, init_T, method, *, min_opacity=MIN_SPLAT_OPACITY, shown_by_default=True,
+            capture_positions=None):
     project = Path(project).resolve()
     doc = load_strict(project / "project.json")
     run = doc["runs"][-1]["run_id"]
@@ -54,6 +55,9 @@ def replace(project, ply, new_id, title, init_T, method, *, min_opacity=MIN_SPLA
                           "fit": fit}}
     if not shown_by_default:
         splat["shown_by_default"] = False
+    if capture_positions is not None:
+        from namma.studio.package import capture_area
+        splat["capture_xz"] = capture_area(capture_positions, to_model)
     package["appearance"]["splat"] = splat
     package["project"] = {"project_id": new_id, "title": title}
     package["package_id"] = f"pkg-{new_id}-{run}"
@@ -88,9 +92,14 @@ def main(argv=None):
     ap.add_argument("--method", required=True)
     ap.add_argument("--min-opacity", type=float, default=MIN_SPLAT_OPACITY)
     ap.add_argument("--not-shown-by-default", action="store_true")
+    ap.add_argument("--capture-poses", type=Path, help="JSON {name: 4x4 camera->world} in the splat's frame: the "
+                    "viewer keeps the walking camera near where these photos were taken")
     a = ap.parse_args(argv)
+    positions = ([np.asarray(T, float)[:3, 3] for T in json.loads(a.capture_poses.read_text()).values()]
+                 if a.capture_poses else None)
     result = replace(a.project, a.ply, a.new_id, a.title, json.loads(a.init.read_text()), a.method,
-                     min_opacity=a.min_opacity, shown_by_default=not a.not_shown_by_default)
+                     min_opacity=a.min_opacity, shown_by_default=not a.not_shown_by_default,
+                     capture_positions=positions)
     print(json.dumps({k: v for k, v in result.items() if k != "fit"}))
     print("fit", {k: result["fit"][k] for k in ("within_2cm", "within_5cm", "median_m", "yaw_deg", "tilt_deg")})
 

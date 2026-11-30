@@ -85,9 +85,21 @@ export class Walker {
     return true;
   }
 
+  /** Keep walking within `radius` of where photos were taken ([[x, z], ...]); null lifts the limit. */
+  setPhotoArea(xz, radius = 0.4 * this.eye) {
+    this.photoArea = xz && xz.length ? xz : null;
+    this.photoRadius = radius;
+  }
+
+  nearPhotos(x, z) {
+    const r2 = this.photoRadius * this.photoRadius;
+    return this.photoArea.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 <= r2);
+  }
+
   ok(x, z) {
-    if (!this.collision || !this.grid || this.mode === 'fly') return true;
-    return canOccupyGrid(this.grid, x, z, this.radius);
+    if (!this.collision || this.mode === 'fly') return true;
+    if (this.photoArea && !this.nearPhotos(x, z)) return false;
+    return !this.grid || canOccupyGrid(this.grid, x, z, this.radius);
   }
 
   update(dt) {

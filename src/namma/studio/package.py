@@ -29,6 +29,15 @@ class PackageError(RuntimeError):
     pass
 
 
+def capture_area(positions, to_model, cell=0.1):
+    """Camera positions (splat frame, metres) -> where photos were taken on the floor plan: [[x, z], ...] in the model
+    frame, one per `cell` square. The viewer keeps the walking camera near these (photos only support views from
+    roughly where they were taken)."""
+    P = np.asarray(positions, float)[:, :3] @ np.asarray(to_model, float)[:3, :3].T + np.asarray(to_model, float)[:3, 3]
+    _, first = np.unique(np.floor(P[:, [0, 2]] / cell).astype(np.int64), axis=0, return_index=True)
+    return [[round(float(P[i, 0]), 3), round(float(P[i, 2]), 3)] for i in sorted(first)]
+
+
 def _check_public_member(root, relative):
     root = Path(root).resolve()
     relative = Path(relative)
@@ -103,6 +112,8 @@ def _add_splat_asset(out, source, metadata, frame, project):
         splat["shown_by_default"] = False
     elif metadata.get('profile') == 'measured_room_completion' and project.get('photoreal_default') is True:
         splat['shown_by_default'] = True
+    if metadata.get("capture_positions"):
+        splat["capture_xz"] = capture_area(metadata["capture_positions"], T)
     return splat
 
 

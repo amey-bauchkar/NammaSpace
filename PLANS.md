@@ -1205,3 +1205,26 @@ Installed a reversible surface-constrained photoreal appearance with 3,706,073 G
 50 focused Python tests and 52 web tests passed with zero skips. Desktop and touch-emulated Edge passed. Windows, Core i7-13620H and RTX 4050 Laptop 6 GB. The full Python suite, a physical handset and an independent recapture were not exercised. [Surface refinement report](docs/phase_reports/SCAN_1_JOINED_SURFACE_REFINEMENT.md)
 
 After reviewing the comparison, the user preferred the previous appearance. Restored it as the default for Scan 1 joined and retained both models. One desktop Edge check on Windows with the RTX 4050 Laptop passed. The restored aisle screenshot matched the preferred image pixel for pixel. IF-13 and all 28 protected hashes verified. Unit tests and physical handset checks were skipped for this metadata change. No blockers remained.
+
+## Walk limit near photo spots (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+Photoreal close-ups fall apart far from where photos were taken (research report, reports/). Packages now carry
+appearance.splat.capture_xz (photo positions on the floor plan, one per 10 cm cell; from splat.json
+capture_positions in Studio's LiDAR route, or replace_splat.py --capture-poses). In walk mode with the photoreal view
+shown the camera stays within 0.4 x eye height (0.64 m here) of a photo spot; it may walk back in from outside; fly
+mode and the mesh view are free. v3 package updated in place (backup runs/jana/v3_scene_package.before_walk_limit.json):
+441 spots, 569 of 9191 walkable cells (6 %) now out of reach. Browser: limit stops 0.637 m from the nearest spot, mesh
+toggle lifts it, viewer self-test 10/10. Tests: web 45 passed, 8 skipped (no built site); Python test_capture_area
+passed (2 plyfile tests skipped in system Python). Full Python suite not re-run.
+
+## Floaters removed and see-through spots filled on v3 (2026-11-30, HP OMEN, RTX 5060 Laptop 8 GB)
+
+scripts/splat/clean_fill.py (opt-in, new PLY): renders walking views from the package's photo spots (200 spots x 8
+headings x 3 pitches), finds scanned-mesh surface seen through the splat (opacity < 0.3 in >= 2 views, no solid splat
+within 5 cm) and fills it with thin discs coloured from the mesh texture, matched to the splat's rendered colour within
+25 cm (estimated colour). Floaters: splats > 30 cm from the mesh with < 4 neighbours in 8 cm, plus faint haze > 15 cm.
+Stricter floater rules (10-20 cm) removed real content and cost 0.004 LPIPS on dev, so they are not the default.
+v3 -> projects/3d-scan-2026-11-29-v3c-23d387: 388 splats removed, 6344 discs (1.4 m2) added. Dev (39 photos):
+LPIPS cf 0.3244 -> 0.3250, PSNR cf 21.61 -> 21.65, holes 0.0013 -> 0.0007; close-ups: black see-through patches on the
+ceiling are filled, frames intact. Mesh fit 74.1 %, viewer self-test 10/10. Tests: test_clean_fill 2 passed (splat
+env). Not done: SuperSplat touch-up by hand (needs the user), areas the mesh itself does not cover stay empty.

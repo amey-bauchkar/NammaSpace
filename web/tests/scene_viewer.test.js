@@ -66,6 +66,27 @@ test('walker recovers a camera that starts outside the walkable area', () => {
   assert.equal(isAllowed(g, cam.position.x, cam.position.z), true);
 });
 
+test('walk mode with photoreal stays near photo spots but can walk back in', () => {
+  const cam = fakeCamera();
+  const w = new Walker(cam, { eyeHeight: 0.4 });           // no grid: only the photo limit applies
+  w.setPhotoArea([[0, 0]], 0.2);
+  w.setPose([0, 0.4, 0], [1, 0.4, 0]);
+  w.keys.add('KeyW');
+  for (let i = 0; i < 240; i++) w.update(1 / 60);
+  assert.ok(cam.position.x <= 0.2 && cam.position.x > 0.1, `stopped at the edge, x=${cam.position.x}`);
+  w.keys.clear();
+  w.setPose([1, 0.4, 0], [0, 0.4, 0]);                     // outside (e.g. photoreal switched on there): may come back
+  w.keys.add('KeyW');
+  for (let i = 0; i < 240; i++) w.update(1 / 60);
+  assert.ok(cam.position.x < 0.2, `walked back in, x=${cam.position.x}`);
+  w.keys.clear();
+  w.setMode('fly');
+  assert.ok(w.ok(5, 5));                                    // fly mode is free
+  w.setMode('walk');
+  w.setPhotoArea(null);                                    // mesh view: no limit
+  assert.ok(w.ok(5, 5));
+});
+
 function pkg() {
   return {
     contract: 'IF-13', contract_version: '1.0.0', model_frame: { units: 'model', handedness: 'right', up_axis: '+Y' },

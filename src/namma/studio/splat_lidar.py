@@ -185,6 +185,7 @@ def prepare(project_dir, work, *, photos="corrected", poses="chosen", start="lid
         (work / "holdout.txt").write_text("\n".join(f"{k}.jpg" for k in held) + "\n", encoding="utf-8")
     return {"photos": photos, "poses": "explicit" if isinstance(poses, dict) else poses, "start": start, "depth": depth, "keyframes": len(ids),
             "train": len(train), "held_out": len(held), "start_points": int(len(Ps)),
+            "capture_positions": [[round(float(v), 3) for v in P[k][:3, 3]] for k in ids],
             "glb_from_frame": (doc["glb_from_frame"].tolist() if doc is not None and poses == "chosen"
                                and doc.get("glb_from_frame") is not None else None)}
 
@@ -543,6 +544,8 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     anchored = prep["start"] == "imported_mesh"
     if anchored:
         iters = min(iters, max(3000, 12 * prep["train"]))
+    if dense and "lidar_max_side" not in lidar_options(pdir):
+        max_side = 640                     # noisy 1024 px phone keyframes: 640 px gave 0.440 vs 0.457 LPIPS held out
     plan = lidar_training_plan(pdir, train_input / "images", iters=iters, max_side=max_side, cap=cap)
     iters, max_side, cap = plan["iters"], plan["max_side"], plan["cap"]
 
@@ -566,7 +569,15 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
             large = ["--strategy", "none", "--means-lr-mult", "0", "--opacity-reg", "0",
                      "--scale-reg", "0", "--sparse-cams"]
         if dense:
-            large = ["--strategy", "default", "--opacity-reg", "0", "--scale-reg", "0", "--sparse-cams"]
+            # multipass.TRAIN_RECIPE's penalties (visible splats only) and fast-turn exclusion; the former
+            # penalty-free recipe lost 0.04 LPIPS on held-out photos of the 2026-11-29 room
+            from namma.capture.multipass import fast_turns
+            large = ["--strategy", "default", "--opacity-reg", "0.01", "--scale-reg", "0.01", "--reg-visible",
+                     "--sparse-cams"]
+            with pr.PolycamExport(zp) as ex:
+                fast = fast_turns([(ex, k, f"{k}.jpg") for k in ex.ids])
+            (train_input / "fast_turns.txt").write_text("".join(f"{n}\n" for n in fast), encoding="utf-8")
+            large += ["--exclude", str(train_input / "fast_turns.txt")]
         if evidence:
             large += ["--camera-table", str(ply.parent / "cameras.json")]
         run_step("splat_train", train_argv(train_input, ply, iters=iters, max_side=max_side, cap=cap,
@@ -615,7 +626,9 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
         "fit": fit, "created_at": timefmt.now_iso(),
         "poses": f"Polycam {'LiDAR ' if sensor_confidence else ''}scan, {poses_src} poses",
         "profile": profile, "method": method,
-        "inputs": {k: v for k, v in prep.items() if k != "glb_from_frame"}, "training": train}
+        "inputs": {k: v for k, v in prep.items() if k not in ("glb_from_frame", "capture_positions")}, "training": train}
+    if prep.get("capture_positions"):
+        metadata["capture_positions"] = prep["capture_positions"]
     ctx = RunContext(pdir, run_id, cfg)
     if sensor_confidence:
         write_json(tex / "splat.json", metadata)

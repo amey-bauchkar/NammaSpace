@@ -187,6 +187,18 @@ def main(argv=None):
     ap.add_argument("--max-splat-scale", type=float, default=0.20,
                     help="clamp each Gaussian axis to this many metres (0 = no limit)")
     ap.add_argument("--sh-degree", type=int, default=3)
+    ap.add_argument("--max-aniso", type=float, default=0.0,
+                    help="cap each splat's longest axis at this many times its middle axis (needles read as streaks "
+                         "from other angles); 0 = no cap")
+    ap.add_argument("--carve-every", type=int, default=0,
+                    help="every N steps remove splats that the LiDAR depth (--depth-dir) saw as empty space from "
+                         "several photos (scripts/splat/carve.py); 0 = off")
+    ap.add_argument("--carve-until", type=float, default=0.9, help="fraction of steps during which to carve")
+    ap.add_argument("--normal-reg", type=float, default=0.0,
+                    help="turn each splat's thinnest axis toward the LiDAR surface normal of the start points (splats "
+                         "within 3 cm of the measured surface); use with --flat-reg")
+    ap.add_argument("--flat-reg", type=float, default=0.0,
+                    help="penalty on each splat's thinnest axis (metres): flat discs on the surfaces instead of blobs")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--absgrad", action="store_true")
     ap.add_argument("--grow-grad2d", type=float, default=None)
@@ -443,6 +455,27 @@ def main(argv=None):
             tot = tot + along.mean() + (op[m].detach() * d[m].abs()).mean()
         return tot
 
+    surf = None
+    if a.normal_reg:                          # surface normals of the LiDAR start points (plane fit, 16 neighbours)
+        from scipy.spatial import cKDTree
+        tree = cKDTree(xyz)
+        _, nb = tree.query(xyz, k=16, workers=-1)
+        normals = np.empty_like(xyz)
+        for s0 in range(0, len(xyz), 500_000):
+            P = xyz[nb[s0:s0 + 500_000]]
+            P = P - P.mean(1, keepdims=True)
+            normals[s0:s0 + 500_000] = np.linalg.eigh(np.einsum("nki,nkj->nij", P, P))[1][:, :, 0]
+        surf = {"tree": tree, "normals": torch.from_numpy(normals).to(dev), "idx": None, "near": None}
+        del nb
+    carve, carved_total = None, 0
+    if a.carve_every:                         # free-space carving from the measured LiDAR depth (carve.py)
+        import carve as carve_mod
+        index = [i for i, v in enumerate(views) if v["depth"] is not None]
+        if not index:
+            ap.error("--carve-every needs --depth-dir")
+        near, valid = carve_mod.depth_stack([views[i]["depth"] for i in index], dev)
+        carve = {"index": index, "near": near, "valid": valid, "K": [views[i]["K"].to(dev) for i in index],
+                 "size": [(views[i]["img"].shape[1], views[i]["img"].shape[0]) for i in index]}
     order, first_step = [], 0
     if a.training_checkpoint:                            # fixed-camera MCMC crop runs (training_checkpoint.py)
         import training_checkpoint
@@ -537,6 +570,26 @@ def main(argv=None):
                     + a.scale_reg * torch.exp(params["scales"][vis]).mean()
         else:
             loss = loss + o_reg * torch.sigmoid(params["opacities"]).mean() + a.scale_reg * torch.exp(params["scales"]).mean()
+        if a.flat_reg:                        # flat discs on the surfaces: a blob's thickness smears close / oblique views
+            loss = loss + a.flat_reg * torch.exp(params["scales"]).min(dim=1).values.mean()
+        if surf is not None:                  # ... lying along the measured surface: thin axis = LiDAR normal
+            if surf["idx"] is None or len(surf["idx"]) != len(params["means"]) or step % 500 == 0:
+                dist, nearest = surf["tree"].query(params["means"].detach().cpu().numpy(), workers=-1)
+                surf["idx"] = torch.from_numpy(nearest).to(dev)
+                surf["near"] = torch.from_numpy(dist < 0.03).to(dev)
+            m = surf["near"].nonzero()[:, 0]
+            if len(m) > 400_000:              # a random 400 k per step: same pull, a fraction of the GPU memory
+                m = m[torch.randint(len(m), (400_000,), device=dev)]
+            if len(m):
+                qn = Fn.normalize(params["quats"][m], dim=1)
+                w_, x_, y_, z_ = qn.unbind(1)
+                R = torch.stack([1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - w_ * z_), 2 * (x_ * z_ + w_ * y_),
+                                 2 * (x_ * y_ + w_ * z_), 1 - 2 * (x_ * x_ + z_ * z_), 2 * (y_ * z_ - w_ * x_),
+                                 2 * (x_ * z_ - w_ * y_), 2 * (y_ * z_ + w_ * x_), 1 - 2 * (x_ * x_ + y_ * y_)],
+                                1).view(-1, 3, 3)
+                thin = params["scales"][m].detach().argmin(dim=1)
+                axis = R.gather(2, thin[:, None, None].expand(-1, 3, 1))[..., 0]
+                loss = loss + a.normal_reg * (1 - (axis * surf["normals"][surf["idx"][m]]).sum(1).abs()).mean()
         if use_depth:                                    # relative depth error where the mesh is seen
             md = v["depth"].to(dev)
             depth_valid = None
@@ -581,6 +634,23 @@ def main(argv=None):
         if a.max_splat_scale > 0:
             with torch.no_grad():
                 params["scales"].data.clamp_(max=math.log(a.max_splat_scale))
+        if a.max_aniso > 0:                   # needles: longest axis at most max_aniso x the middle one
+            with torch.no_grad():
+                s = params["scales"].data
+                s.clamp_(max=(s.median(dim=1).values + math.log(a.max_aniso))[:, None])
+        if (carve is not None and step >= 1000 and (step + 1) % a.carve_every == 0
+                and step < a.carve_until * a.iters):
+            from gsplat.strategy.ops import remove
+            with torch.no_grad():
+                cams = [se3_exp(pose_d[i:i + 1].detach())[0] @ views[i]["viewmat"].to(dev) if a.pose_opt
+                        else views[i]["viewmat"].to(dev) for i in carve["index"]]
+                empty, seen = carve_mod.free_space_votes(params["means"], cams, carve["K"], carve["size"],
+                                                         carve["near"], carve["valid"])
+                gone = carve_mod.floaters(empty, seen)
+            if gone.any():
+                remove(params, opts, state, gone)
+                carved_total += int(gone.sum())
+                print(f"carved {int(gone.sum())} splats in LiDAR-measured free space (total {carved_total})", flush=True)
         if own_ckpt and (step + 1) % a.checkpoint_every == 0 and step + 1 < a.iters:
             ckpt_path.parent.mkdir(parents=True, exist_ok=True)
             # Saving GPU tensors directly raised the allocator peak by 1.2 GB (3.9 -> 5.1 GB, 2.6 M splats, 2026-11-30)
@@ -611,11 +681,14 @@ def main(argv=None):
         if test and a.eval_every and (step + 1) % a.eval_every == 0 and step + 1 < a.iters:
             agg, _ = evaluate(params, test, dev, min(step // 1000, a.sh_degree), 0)
             print(f"eval step {step + 1} heldout colour PSNR {agg['colour']:.3f} {time.time() - t0:.0f}s", flush=True)
+        if dev == "cuda" and step % 500 == 0:          # keep the card's reserved memory near what is in use
+            torch.cuda.empty_cache()
         if step % 250 == 0 or step == a.iters - 1:
             sz = torch.exp(params["scales"]).max(1).values
             print(f"step {step + 1}/{a.iters} loss {float(loss):.4f} psnr {psnr_of(out, gt):.2f} splats "
                   f"{len(params['means'])} size p50/p99/max {float(sz.median()):.3f}/{float(sz.quantile(0.99)):.3f}/"
-                  f"{float(sz.max()):.2f} gpu {(torch.cuda.max_memory_allocated() if dev == 'cuda' else 0) / 2**30:.2f} GB {time.time() - t0:.0f}s",
+                  f"{float(sz.max()):.2f} gpu {(torch.cuda.max_memory_allocated() if dev == 'cuda' else 0) / 2**30:.2f} GB "
+                  f"(reserved {(torch.cuda.memory_reserved() if dev == 'cuda' else 0) / 2**30:.2f}) {time.time() - t0:.0f}s",
                   flush=True)
         if a.training_checkpoint and (step+1) % (a.checkpoint_every or 4000) == 0:
             training_checkpoint.save(a.training_checkpoint, a.checkpoint_key, step+1, params, opts, sched,

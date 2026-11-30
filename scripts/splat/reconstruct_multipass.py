@@ -40,6 +40,8 @@ def main(argv=None):
     ap.add_argument("--train-args", default="", help="extra train_splat.py arguments, space separated")
     ap.add_argument("--sh-degree", type=int, default=1, help="view-dependent colour detail, 0-3 (3 needs ~2x the "
                     "GPU memory of 1; the 170 m2 lab peaked at 6.5 GB with 3)")
+    ap.add_argument("--fast-turn-percentile", type=float, default=85.0, help="leave out photos turned faster than "
+                    "this percentile (rolling-shutter skew); 100 keeps all")
     ap.add_argument("--check", type=Path, help="photo names (also in --exclude) placed by their neighbours' corrections; "
                     "they judge AFE repairs and are never trained on")
     ap.add_argument("--afe", action="store_true", help="after training, repair defective regions (scripts/splat/"
@@ -67,14 +69,19 @@ def main(argv=None):
                 raise SystemExit("--check photos must also be in --exclude (never matched or trained)")
             mp.write_inputs(passes, mp.place(passes, poses, check_names), check_names, work / "check", seeds=False)
             log(f"check photos placed: {len(check_names)} -> {work / 'check'}")
+        turns = work / "fast_turns.txt"
+        if a.fast_turn_percentile < 100 and not turns.exists():
+            fast = mp.fast_turns([(passes.exports[passes.views[n]["pass"] - 1], passes.views[n]["id"],
+                                   n.replace("/", "_")) for n in names], a.fast_turn_percentile)
+            turns.write_text("".join(f"{n}\n" for n in fast))
+            log(f"{len(fast)} fastest-turning photos left out of training")
     if a.train:
         from namma.studio.splat_claude import SPLAT_PYTHON, TRAINER
         cmd = [str(SPLAT_PYTHON), "-u", "-W", "ignore", str(TRAINER), "--model", str(inputs / "model"), "--images",
                str(inputs / "images"), "--depth-dir", str(inputs / "depth"), "--out", str(work / "room.ply"),
-               "--iters", str(a.iters), "--cap", str(a.cap), "--max-side", "1024", "--strategy", "default",
-               "--opacity-reg", "0", "--scale-reg", "0", "--sparse-cams", "--pose-opt", "--appearance",
-               "--depth-weight", "1.0", "--reset-every", str(10**6), "--eval-pose-steps", "0", "--sh-degree",
-               str(a.sh_degree), "--checkpoint-every", "4000", *a.train_args.split()]
+               "--iters", str(a.iters), "--cap", str(a.cap), *mp.TRAIN_RECIPE, "--eval-pose-steps", "0",
+               "--sh-degree", str(a.sh_degree), "--checkpoint-every", "4000",
+               *(["--exclude", str(turns)] if turns.exists() else []), *a.train_args.split()]
         if not (work / "room.ply").exists():
             log(" ".join(cmd))
             subprocess.run(cmd, check=True)

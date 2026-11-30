@@ -727,6 +727,9 @@ async function loadSplat(ctx, requested = false) {
   mesh.visible = startSplat;
   setMeshHidden(app, startSplat);
   state.splat = { splats: s.splats, bytes: s.bytes, shown: startSplat };
+  // photoreal views fall apart far from where the photos were taken: walk mode stays near those spots
+  const limitWalk = (on) => ctx.walker.setPhotoArea(on ? s.capture_xz : null);
+  limitWalk(startSplat);
   state.timing.splat_load_ms = Math.round(performance.now() - loadStarted);
   btn.disabled = false;
   btn.textContent = startSplat ? 'Show mesh' : 'Show photoreal';
@@ -736,6 +739,7 @@ async function loadSplat(ctx, requested = false) {
     mesh.visible = show;
     setMeshHidden(app, show);
     state.splat.shown = show;
+    limitWalk(show);
     btn.textContent = show ? 'Show mesh' : 'Show photoreal';
     showLayer();
   };
