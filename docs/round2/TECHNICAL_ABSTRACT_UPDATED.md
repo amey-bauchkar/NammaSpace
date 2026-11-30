@@ -102,7 +102,7 @@ Two profiles: **Preview Profile** (1600 px, turnaround $\le 20\text{ min}$) and 
 | **Spatial line-up** | Coarse yaw orientation search followed by robust point-to-plane ICP | Aligned Gaussian cloud with collision mesh; 55% of solid Gaussians within 5 cm. |
 | **SPZ v2 compression** | Quantized spherical harmonics, 8-bit scale/rotation, opacity pruning ($< 2\%$) | **149 MB PLY $\to$ 8.2 MB SPZ** (18× compression) with 34.2 dB render fidelity. |
 
-**Dual Splat Engine Details.** Small-Room Profile (`splat_claude.py`: $\le 20\text{ m}^2$, 300k Gaussians, 3.2 GB VRAM, ~19.6 min) vs. Large-Space Engine (`splat_large.py`: $> 20\text{ m}^2$, 600k Gaussians, aspect ratio clamp $\le 10:1$, virtual ceiling priors, 4.8 GB VRAM, ~25–30 min).
+**Dual Splat Engine Details.** Small-Room Profile (`splat_baseline.py`: $\le 20\text{ m}^2$, 300k Gaussians, 3.2 GB VRAM, ~19.6 min) vs. Large-Space Engine (`splat_large.py`: $> 20\text{ m}^2$, 600k Gaussians, aspect ratio clamp $\le 10:1$, virtual ceiling priors, 4.8 GB VRAM, ~25–30 min).
 
 ## 4. Capture SOP (summary of docs/CAPTURE_SOP.md)
 

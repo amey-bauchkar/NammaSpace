@@ -76,7 +76,7 @@ def main(argv=None):
             turns.write_text("".join(f"{n}\n" for n in fast))
             log(f"{len(fast)} fastest-turning photos left out of training")
     if a.train:
-        from namma.studio.splat_claude import SPLAT_PYTHON, TRAINER
+        from namma.studio.splat_baseline import SPLAT_PYTHON, TRAINER
         cmd = [str(SPLAT_PYTHON), "-u", "-W", "ignore", str(TRAINER), "--model", str(inputs / "model"), "--images",
                str(inputs / "images"), "--depth-dir", str(inputs / "depth"), "--out", str(work / "room.ply"),
                "--iters", str(a.iters), "--cap", str(a.cap), *mp.TRAIN_RECIPE, "--eval-pose-steps", "0",
@@ -89,7 +89,7 @@ def main(argv=None):
         if not a.check:
             raise SystemExit("--afe needs --check photos to judge its repairs")
         if not (work / "afe" / "ledger.json").exists() or "output" not in json.loads((work / "afe" / "ledger.json").read_text()):
-            from namma.studio.splat_claude import SPLAT_PYTHON
+            from namma.studio.splat_baseline import SPLAT_PYTHON
             subprocess.run([str(SPLAT_PYTHON), "-u", "-W", "ignore", str(ROOT / "scripts/splat/afe_run.py"),
                             str(work / "room.ply"), "--train", str(work / "train"), "--check", str(work / "check"),
                             "--out", str(work / "afe")], check=True)

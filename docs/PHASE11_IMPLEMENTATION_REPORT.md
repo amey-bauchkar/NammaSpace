@@ -80,7 +80,7 @@ Recorded before any change. Sizes in bytes.
 
 ## 2. What was built
 
-Every file listed below was created in Phase 11, except the edited `architecture/` files and the `.claude/launch.json` preview configuration.
+Every file listed below was created in Phase 11, except the edited `architecture/` files and the local preview configuration.
 
 **Python package and fixtures**
 
@@ -105,7 +105,6 @@ Every file listed below was created in Phase 11, except the edited `architecture
 | `tests/` | 15 pytest modules + `conftest.py`, 1,519 lines, 207 tests |
 | `scripts/` | `build.py`, `run_regression.py`, `release.py`, `serve.py`, `make_fixtures.py`, `_bootstrap.py` |
 | Root | `requirements.txt`, `package.json` (no dependencies; `"type": "module"`) |
-| `.claude/launch.json` | Local preview servers |
 
 **Documentation**
 
@@ -149,7 +148,7 @@ Every file listed below was created in Phase 11, except the edited `architecture
 9. Rollback drill (`test_output/phase11/rollback_drill_20261010.txt`): build r2 → release rel-02 (regression `113841`) → `rollback` → rel-01 tree hash restored exactly → `verify` → `rollback --to rel-20261010-02`.
 10. `python scripts/build.py --run-id run-synthetic-20261010-r3`, then `python scripts/release.py build --id rel-20261010-03`: regression `114230` passed (207 pytest, 16 Node, contract audit) and rel-03 was promoted. **rel-03 is current.**
 
-**Browser (Claude desktop app built-in browser, Chromium 152, WebGL 2)**
+**Browser (embedded browser, Chromium 152, WebGL 2)**
 11. `?selftest=1` on `dist/` (dev builds): first run 11/15 with 3 real bugs found (§6), then 15/15.
 12. `?selftest=1` on `public/` for rel-02 and rel-03: 15/15 each.
 13. Real-input check: search typed with a typo, Enter, route-button click and mouse drag all worked. Held-key walking was not observable because the pane was hidden.

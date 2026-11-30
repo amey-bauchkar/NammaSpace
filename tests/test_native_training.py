@@ -188,7 +188,7 @@ def test_native_ba_and_real_gpu_depth_checkpoint(tmp_path, monkeypatch):
         register_final(source, experiment / "reference", tmp_path / "repeat", version, protocol)
     import subprocess
     from namma import PROJECT_ROOT
-    from namma.studio.splat_claude import SPLAT_PYTHON
+    from namma.studio.splat_baseline import SPLAT_PYTHON
     from scripts.splat.score_registered import score_registered
     renders = tmp_path / "renders"
     subprocess.run([SPLAT_PYTHON, PROJECT_ROOT / "scripts/splat/render_development.py",

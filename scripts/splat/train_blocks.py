@@ -192,7 +192,7 @@ def package(pdir, title, ply, blocks, prep, log):
     from namma.studio.package import build_scene_package
     from namma.studio.pipeline import RunContext
     from namma.studio.splat_align import align_splat_to_mesh
-    from namma.studio.splat_claude import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM
+    from namma.studio.splat_baseline import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM
     from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2
     from namma.studio.splat_spz import ply_to_spz
 

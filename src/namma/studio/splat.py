@@ -2,14 +2,14 @@
 
 Dual-Engine Architecture:
 - Small rooms (<= 20 m^2 floor footprint, <= 7.0 m diagonal, <= 250 photos):
-  Dispatched to Claude's original untouched baseline in `namma.studio.splat_claude`
+  Dispatched to the original baseline in `namma.studio.splat_baseline`
   using `scripts/splat/train_splat.py` (300k splat cap, 0.50 m max scale).
 - Large spaces (> 20 m^2 or > 250 photos, e.g. multi-room apartments):
   Dispatched to the enhanced engine in `namma.studio.splat_large` using
   `scripts/splat/train_splat_large.py` (600k splat cap, 0.20 m max scale, aspect ratio clamp <= 10:1,
   ceiling plane synthesis for missing LiDAR ceilings, ARKit fallback when COLMAP drops photos).
 - Profile override:
-  Can be explicitly forced in `config.json` via `"splat_profile": "auto" | "claude" | "large"`.
+  Can be explicitly forced in `config.json` via `"splat_profile": "auto" | "baseline" | "large"`.
 """
 import zipfile
 from pathlib import Path
@@ -18,8 +18,8 @@ import numpy as np
 
 from namma.core.jsonio import load_strict, write_json
 
-# Re-export Claude's untouched baseline constants and functions for seamless compatibility
-from namma.studio.splat_claude import (
+# Re-export the baseline constants and functions for seamless compatibility
+from namma.studio.splat_baseline import (
     MIN_SPLAT_OPACITY,
     MIN_WITHIN_5CM,
     SPLAT_PYTHON,
@@ -68,10 +68,10 @@ __all__ = [
 
 
 def classify_room_profile(project_dir, run_id, cfg=None):
-    """Determine whether to use Claude's small-room engine or the enhanced large-space engine.
+    """Determine whether to use the small-room engine or the enhanced large-space engine.
 
     Returns:
-        (profile_name: "claude" | "large", diagnostics_dict)
+        (profile_name: "baseline" | "large", diagnostics_dict)
     """
     pdir = Path(project_dir)
     run_dir = pdir / "runs" / run_id
@@ -97,7 +97,7 @@ def classify_room_profile(project_dir, run_id, cfg=None):
             except Exception:
                 pass
 
-    if override in ("claude", "large"):
+    if override in ("baseline", "large"):
         return override, {
             "reason": f"manual override via splat_profile='{override}'",
             "override": True,
@@ -152,7 +152,7 @@ def classify_room_profile(project_dir, run_id, cfg=None):
     is_small = (A_floor <= 20.0 or A_floor == 0.0) and (D_box <= 7.0 or D_box == 0.0) and (n_photos <= 250 or n_photos == 0)
 
     if is_small:
-        profile = "claude"
+        profile = "baseline"
         metrics["reason"] = f"small room (footprint {A_floor:.1f} m² <= 20 m², diagonal {D_box:.1f} m <= 7.0 m, {n_photos} photos <= 250)"
     else:
         profile = "large"
@@ -353,7 +353,7 @@ def _quality_note(project_dir, run_id, note):
 
 def make_photoreal(project_dir, run_id, *, iters=None, max_side=1024, cap=None, depth_weight=0.1,
                    timeout_s=3 * 3600, progress=None, cancel_file=None, **kw):
-    """Studio worker task 'splat': dispatches to Claude's small-room engine, the large-space engine,
+    """Studio worker task 'splat': dispatches to the small-room engine, the large-space engine,
     or the SfM photo-reconstruction engine."""
     progress = progress or (lambda *_: None)
 
@@ -408,7 +408,7 @@ def make_photoreal(project_dir, run_id, *, iters=None, max_side=1024, cap=None, 
     mp = Path(project_dir) / "mirrors.json"
     has_mirrors = mp.exists() and any(r.get("run_id") in (None, run_id) for r in load_strict(mp))
     note = None
-    if profile == "claude" and has_mirrors:
+    if profile == "baseline" and has_mirrors:
         if splat_options(Path(project_dir) / "runs" / run_id, project_dir)["mirrors_force_large"]:
             profile = "large"
             metrics = {**metrics, "reason": "marked mirrors need the large-space trainer (pixel masks)", "forced_by_mirrors": True}
@@ -435,9 +435,9 @@ def make_photoreal(project_dir, run_id, *, iters=None, max_side=1024, cap=None, 
     if cap is not None:
         kwargs["cap"] = cap
 
-    if profile == "claude":
-        from namma.studio import splat_claude
-        res = splat_claude.make_photoreal(project_dir, run_id, **kwargs)
+    if profile == "baseline":
+        from namma.studio import splat_baseline
+        res = splat_baseline.make_photoreal(project_dir, run_id, **kwargs)
     else:
         from namma.studio import splat_large
         res = splat_large.make_photoreal(project_dir, run_id, **kwargs)

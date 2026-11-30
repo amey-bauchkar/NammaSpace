@@ -42,7 +42,7 @@ was tried on 2026-10-26 and did not help (scores 20.21 -> 20.18 / 20.10 / 19.95 
    (`namma.studio.splat_spz.ply_to_spz(..., min_opacity=0.02)`, then re-package the run), keeping the old
    `splat.spz` as `splat_prev.spz`.
 
-## Prompt to paste into a new Claude Code session
+## Prompt to paste into a new session
 
 > Read docs/NEXT_WALL_FLATNESS.md and do it. Add a `--walls/--wall-weight` flat-wall loss to
 > scripts/splat/train_splat.py, build walls.json with the wall-plane part of scripts/splat/flatten_walls.py,

@@ -12,7 +12,7 @@ from namma.core.jsonio import load_strict, sha256_file
 from namma.recon.runner import run_step
 from namma.studio.pipeline import RunContext
 from namma.studio.registered_photo_splat import _active, _check_transform, install_registered, placement_check
-from namma.studio.splat_claude import MIN_WITHIN_5CM, SplatError
+from namma.studio.splat_baseline import MIN_WITHIN_5CM, SplatError
 
 PROFILE = 'registered_photo_detail'
 METHOD = '3D Gaussian splats with detail from registered capture photographs'

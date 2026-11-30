@@ -145,13 +145,13 @@ def test_auto_block_mode_keeps_a_room_on_one_splat(job):
 def test_mirrors_switch_trainer_visibly_and_the_switch_can_be_disabled(job, monkeypatch):
     from namma.studio import splat as sp
     seen = []
-    monkeypatch.setattr(sp, "classify_room_profile", lambda *a, **k: ("claude", {"reason": "small room"}))
-    import namma.studio.splat_claude as sc
-    monkeypatch.setattr(sc, "make_photoreal", lambda *a, **k: seen.append("claude") or {})
+    monkeypatch.setattr(sp, "classify_room_profile", lambda *a, **k: ("baseline", {"reason": "small room"}))
+    import namma.studio.splat_baseline as sc
+    monkeypatch.setattr(sc, "make_photoreal", lambda *a, **k: seen.append("baseline") or {})
     monkeypatch.setattr(sl, "make_photoreal", lambda *a, **k: seen.append("large") or {})
     q = job["pdir"] / "runs" / job["run_id"] / "80_quality" / "quality_report.json"
     sp.make_photoreal(job["pdir"], job["run_id"])
-    assert seen == ["claude"]                                        # no mirrors: unchanged
+    assert seen == ["baseline"]                                        # no mirrors: unchanged
     assert not {"SPLAT-TRAINER-FORCED", "SPLAT-MIRRORS-NOT-MASKED"} & {w["code"] for w in json.loads(q.read_text())["warnings"]}
     (job["pdir"] / "mirrors.json").write_text(json.dumps([{"mirror_id": "mirror-1", "corners": [[0, 0, 0]] * 3,
                                                            "run_id": job["run_id"]}]))
@@ -162,7 +162,7 @@ def test_mirrors_switch_trainer_visibly_and_the_switch_can_be_disabled(job, monk
     _set_options(job, mirrors_force_large=False)
     sp.make_photoreal(job["pdir"], job["run_id"])
     codes = {w["code"] for w in json.loads(q.read_text())["warnings"]}
-    assert seen[-1] == "claude" and "SPLAT-MIRRORS-NOT-MASKED" in codes and "SPLAT-TRAINER-FORCED" not in codes
+    assert seen[-1] == "baseline" and "SPLAT-MIRRORS-NOT-MASKED" in codes and "SPLAT-TRAINER-FORCED" not in codes
 
 
 def test_guide_mesh_option_uses_the_repaired_scan_without_added_sheets(job, tmp_path):

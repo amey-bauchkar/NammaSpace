@@ -11,7 +11,7 @@ The versions below were used for the recorded runs. Nothing was installed in Pha
 | Python | 3.14.0 | Packages pinned in `requirements.txt`: numpy 2.4.4, scipy 1.17.1, shapely 2.1.2, jsonschema 4.26.0, pytest 9.1.1 |
 | Node.js | 25.6.1 | Only for the viewer-logic tests (`node --test`); no npm packages are needed |
 | three.js | 0.186.1 | Vendored in `web/vendor/three/` (MIT); provenance and hashes in `VENDOR.md` |
-| Browser | Any WebGL 2 browser | Verified only in the Claude desktop app's built-in Chromium 152 |
+| Browser | Any WebGL 2 browser | Verified only in an embedded Chromium 152 |
 
 On a fresh machine:
 

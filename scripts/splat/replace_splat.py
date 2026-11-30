@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from namma.core import timefmt  # noqa: E402
 from namma.core.jsonio import load_strict, sha256_file, write_json  # noqa: E402
 from namma.studio.splat_align import align_splat_to_mesh  # noqa: E402
-from namma.studio.splat_claude import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM  # noqa: E402
+from namma.studio.splat_baseline import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM  # noqa: E402
 from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2  # noqa: E402
 from namma.studio.splat_spz import ply_to_spz  # noqa: E402
 

@@ -146,7 +146,7 @@ img { max-width: 100%; } .small { font-size: 8pt; color: #444; }
 </tr>
 </tbody>
 </table>
-<p><strong>Dual Splat Engine Details.</strong> Small-Room Profile (<code>splat_claude.py</code>: ≤ 20 m², 300k Gaussians, 3.2 GB VRAM, ~19.6 min) vs. Large-Space Engine (<code>splat_large.py</code>: &gt; 20 m², 600k Gaussians, aspect ratio clamp ≤ 10:1, virtual ceiling priors, 4.8 GB VRAM, ~25–30 min).</p>
+<p><strong>Dual Splat Engine Details.</strong> Small-Room Profile (<code>splat_baseline.py</code>: ≤ 20 m², 300k Gaussians, 3.2 GB VRAM, ~19.6 min) vs. Large-Space Engine (<code>splat_large.py</code>: &gt; 20 m², 600k Gaussians, aspect ratio clamp ≤ 10:1, virtual ceiling priors, 4.8 GB VRAM, ~25–30 min).</p>
 <h2>4. Capture SOP (summary of docs/CAPTURE_SOP.md)</h2>
 <ul>
 <li><strong>Route A, Polycam / LiDAR (used for our room):</strong> LiDAR mode; walk slowly along every wall pointing the phone straight at it from 1.0–1.5 m (walls observed only from across the room smear in Gaussian splatting); one continuous lap tilted down 30° for floor boundaries, one tilted up 30° for ceiling lines; 360° loops around freestanding furniture; 3–4 transitional frames through doorways; export GLTF + Images ZIP.</li>

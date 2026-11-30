@@ -17,7 +17,7 @@ from namma.studio import mesh_import
 from namma.studio.package import install_splat
 from namma.studio.pipeline import RunContext
 from namma.studio.splat_align import regional_discrepancy
-from namma.studio.splat_claude import MIN_WITHIN_5CM, SPLAT_PYTHON, TRAINER, SplatError
+from namma.studio.splat_baseline import MIN_WITHIN_5CM, SPLAT_PYTHON, TRAINER, SplatError
 from namma.studio.splat_spz import ply_to_spz, read_spz
 
 

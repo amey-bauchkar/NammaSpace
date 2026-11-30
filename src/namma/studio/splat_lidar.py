@@ -205,7 +205,7 @@ def glb_from_corrected(project_dir):
         return pr.glb_from_camera(info)
     from namma.studio import mesh_import as mi
     from namma.studio.splat_align import align_points_to_mesh
-    from namma.studio.splat_claude import MIN_WITHIN_5CM
+    from namma.studio.splat_baseline import MIN_WITHIN_5CM
     from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2
     zp = rpt.find_raw_zip(d)
     glb = rpt.find_model(d / "capture" / "originals", zp)       # a .glb, or the GLTF export .zip
@@ -376,7 +376,7 @@ def _prepare_photo_fallback(project_dir, archive, work, logs, glb, *, progress, 
     from namma.recon.runner import run_step
     from namma.recon.tools import find_tools
     from namma.studio.splat_align import align_points_to_mesh
-    from namma.studio.splat_claude import SplatError
+    from namma.studio.splat_baseline import SplatError
     from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2, MESH_INIT_POINTS, mesh_points
 
     with pr.PolycamExport(archive) as ex:
@@ -436,7 +436,7 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     from namma.studio.package import build_scene_package, install_splat
     from namma.studio.pipeline import RunContext
     from namma.studio.splat_align import align_splat_to_mesh
-    from namma.studio.splat_claude import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM, SplatError, available
+    from namma.studio.splat_baseline import MIN_SPLAT_OPACITY, MIN_WITHIN_5CM, SplatError, available
     from namma.studio.splat_large import ALIGN_SAMPLES_PER_M2
     from namma.studio.splat_spz import ply_to_spz
 
@@ -647,7 +647,7 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
 
 def train_argv(work, out_ply, *, iters, max_side=1024, cap=600_000, depth=True, depth_weight=0.1, holdout=True,
                eval_pose_steps=150, full_res=False, crop_size=1024):
-    from namma.studio.splat_claude import SPLAT_PYTHON, TRAINER
+    from namma.studio.splat_baseline import SPLAT_PYTHON, TRAINER
     work = Path(work)
     argv = [SPLAT_PYTHON, "-u", "-W", "ignore", TRAINER, "--model", work / "model", "--images", work / "images",
             "--out", out_ply, "--iters", iters, "--max-side", max_side, "--cap", cap, "--pose-opt", "--appearance",

@@ -48,8 +48,8 @@ SEED = 0
 
 # ------------------------------------------------------------------------------------------------ helpers
 def _quat(R):
-    """Rotation matrix -> unit (w, x, y, z) with w >= 0 (the shared conversion in splat_claude, normalised)."""
-    from namma.studio.splat_claude import _rot_to_quat
+    """Rotation matrix -> unit (w, x, y, z) with w >= 0 (the shared conversion in splat_baseline, normalised)."""
+    from namma.studio.splat_baseline import _rot_to_quat
     q = _rot_to_quat(R)
     return q / np.linalg.norm(q) * (1 if q[0] >= 0 else -1)
 

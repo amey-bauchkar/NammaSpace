@@ -108,7 +108,7 @@ The full register is in `phase12_artifacts/EXPERIMENT_REGISTER_PHASE12.md`. The 
   - result: 1,200 frames in 20 s; median 16.7 ms, P95 16.9 ms, max 17.5 ms;
   - load: first view 599 ms after page start, including SHA-256 verification of 86.9 MB from localhost.
 - The synthetic run was invalidated automatically because the page lost visibility.
-- **The built-in Claude browser became unresponsive** (repeated 300 s timeouts), and the Chrome extension was not installed. The user ran the page in their own Chrome; the local server recorded the JSON.
+- **The embedded browser became unresponsive** (repeated 300 s timeouts), and the Chrome extension was not installed. The user ran the page in their own Chrome; the local server recorded the JSON.
 - **Not tested:** Gaussian splats, phones, a second laptop, deployment over the internet.
 
 ## 9. Concept decision

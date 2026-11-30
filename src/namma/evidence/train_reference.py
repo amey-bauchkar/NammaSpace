@@ -8,7 +8,7 @@ from namma.core.jsonio import load_strict, sha256_file, write_json
 from namma.evidence.bundle import allocate_version, seal_checkpoint
 from namma.recon.colmap import read_images_txt
 from namma.recon.runner import run_step
-from namma.studio.splat_claude import SPLAT_PYTHON, TRAINER
+from namma.studio.splat_baseline import SPLAT_PYTHON, TRAINER
 
 
 def train_reference(reference, run_dir, *, python=None, iters=15000, seed=0, cap=300000,

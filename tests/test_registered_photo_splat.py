@@ -114,7 +114,7 @@ def test_worker_uses_rgb_recipe_and_preserves_active_version_on_failure(job, mon
         if outcome == "install_failure":
             raise ValueError("failed to install")
         return "example"
-    monkeypatch.setattr("namma.studio.splat_claude.available", lambda: (True, ""))
+    monkeypatch.setattr("namma.studio.splat_baseline.available", lambda: (True, ""))
     monkeypatch.setattr(reg, "run_step", train)
     monkeypatch.setattr(reg, "placement_check", lambda *args: {"within_5cm": 0.1 if outcome == "bad_alignment" else .75})
     monkeypatch.setattr(reg, "ply_to_spz", compress)

@@ -5,7 +5,7 @@ from namma.capture.native_training import prepare
 from namma.core.jsonio import load_strict, write_json
 from namma.evidence.bundle import allocate_version
 from namma.evidence.train_reference import train_reference
-from namma.studio.splat_claude import available, SplatError
+from namma.studio.splat_baseline import available, SplatError
 
 
 def run(project, run_id, options, *, cancel_file=None, progress=None):

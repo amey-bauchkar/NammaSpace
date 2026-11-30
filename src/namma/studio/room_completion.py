@@ -12,7 +12,7 @@ from namma.core.jsonio import load_strict, sha256_file
 from namma.recon.runner import run_step
 from namma.studio.pipeline import RunContext
 from namma.studio.registered_photo_splat import _active, _check_transform, install_registered
-from namma.studio.splat_claude import SplatError
+from namma.studio.splat_baseline import SplatError
 
 PROFILE = 'measured_room_completion'
 FILES = ('parent.spz', 'observed.npz', 'backing.npz', 'evidence.npz', 'visibility.npz', 'openings.json')

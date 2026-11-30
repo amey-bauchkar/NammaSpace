@@ -183,10 +183,10 @@ def test_mesh_start_points_lie_on_the_scanned_surface(tmp_path):
 
 
 def test_photoreal_recipe_is_bounded_for_a_6gb_rtx_4050():
-    """Claude's original small-room recipe is preserved verbatim from the golden release."""
-    from namma.studio import splat_claude
-    assert splat_claude.MIN_WITHIN_5CM == 0.30
-    assert splat_claude.MIN_SPLAT_OPACITY == 0.02
+    """The original small-room recipe is preserved verbatim from the golden release."""
+    from namma.studio import splat_baseline
+    assert splat_baseline.MIN_WITHIN_5CM == 0.30
+    assert splat_baseline.MIN_SPLAT_OPACITY == 0.02
     assert sp.MIN_WITHIN_5CM == 0.30
 
 
@@ -202,15 +202,15 @@ def test_large_photoreal_recipe():
 
 
 def test_classify_room_profile(tmp_path):
-    """The dispatcher correctly routes small rooms to Claude and large spaces to the enhanced engine."""
+    """The dispatcher correctly routes small rooms to the baseline and large spaces to the enhanced engine."""
     from namma.core.jsonio import write_json
-    # 1. Small room: 3.5 x 2.8 x 3.2 m -> ~11 m^2 footprint, 5.5 m diagonal, 12 photos -> "claude"
+    # 1. Small room: 3.5 x 2.8 x 3.2 m -> ~11 m^2 footprint, 5.5 m diagonal, 12 photos -> "baseline"
     p_small = tmp_path / "small_proj"
     r_small = p_small / "runs" / "run_01"
     (r_small / "10_mesh").mkdir(parents=True)
     box_room(r_small / "10_mesh" / "model.glb", size=(3.5, 2.8, 3.2))
     prof_small, met_small = sp.classify_room_profile(p_small, "run_01")
-    assert prof_small == "claude"
+    assert prof_small == "baseline"
     assert met_small["footprint_area_m2"] <= 20.0
     assert met_small["bounding_box_diagonal_m"] <= 7.0
 
@@ -228,9 +228,9 @@ def test_classify_room_profile(tmp_path):
     prof_ov, met_ov = sp.classify_room_profile(p_small, "run_01")
     assert prof_ov == "large" and met_ov["override"] is True
 
-    write_json(r_large / "config.json", {"config": {"splat_profile": "claude"}})
+    write_json(r_large / "config.json", {"config": {"splat_profile": "baseline"}})
     prof_ov2, met_ov2 = sp.classify_room_profile(p_large, "run_01")
-    assert prof_ov2 == "claude" and met_ov2["override"] is True
+    assert prof_ov2 == "baseline" and met_ov2["override"] is True
 
 
 def test_splat_from_recon_dispatch_and_availability(tmp_path, monkeypatch):
