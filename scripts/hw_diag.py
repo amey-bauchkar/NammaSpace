@@ -3,6 +3,7 @@
     python scripts/hw_diag.py                 # readable summary
     python scripts/hw_diag.py --json out.json # also write everything as JSON
     python scripts/hw_diag.py --gpu-smoke     # run COLMAP's CUDA SIFT on 2 sample images (proves the GPU path)
+    python scripts/hw_diag.py --splat-smoke   # render 2,000 splats with gsplat on the GPU (proves splat training)
 
 Nothing here claims the GPU is used unless a CUDA build is installed AND the driver reports a usable GPU; the
 --gpu-smoke run is the proof that a CUDA step actually executes on this machine.
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from _bootstrap import ROOT
 
-from namma.recon import hardware
+from namma.recon import hardware, splat_env
 from namma.recon.tools import ToolMissing, find_tools
 
 
@@ -54,6 +55,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--json")
     ap.add_argument("--gpu-smoke", action="store_true")
+    ap.add_argument("--splat-smoke", action="store_true", help="render 2,000 splats with gsplat on the GPU")
     ap.add_argument("--projects", default=str(ROOT / "projects"), help="folder where projects / runs are written")
     a = ap.parse_args()
     res, sources = hardware.load_resources()
@@ -67,6 +69,11 @@ def main():
         out["tools"] = {"error": str(e)}
     use, why = hardware.gpu_decision(res, m["gpu"])
     out["gpu_decision"] = {"use_gpu": use, "reason": why}
+    out["splat_env"] = splat_env.status(gpu_info=m["gpu"])
+    out["splat_cap_scale"] = hardware.splat_cap_scale(res, m["gpu"])
+    if a.splat_smoke:
+        out["splat_smoke"] = splat_env.smoke() if out["splat_env"]["ok"] else {
+            "ok": False, "reason": out["splat_env"]["reason"]}
     if a.gpu_smoke:
         out["gpu_smoke"] = gpu_smoke(t) if t is not None and t.colmap_cuda else {
             "status": "skipped", "reason": "no CUDA build of COLMAP found (python scripts/setup_tools.py --cuda)"}
@@ -98,6 +105,12 @@ def main():
     else:
         print(f"Tools   {out['tools']['error']}")
     print("        always CPU: COLMAP mapping / bundle adjustment, OpenMVS meshing + texturing, Python stages")
+    se = out["splat_env"]
+    print(f"Splat   {'ready' if se['ok'] else 'NOT READY'}: {se['reason']}")
+    print(f"        splat budgets x{out['splat_cap_scale']} of the 6 GB reference card "
+          f"(e.g. {hardware.splat_cap(600_000, res, m['gpu']):,d} instead of 600,000; splat_cap_scale={res.splat_cap_scale})")
+    if "splat_smoke" in out:
+        print(f"Splat smoke test: {json.dumps(out['splat_smoke'], indent=1)}")
     if "gpu_smoke" in out:
         print(f"GPU smoke test: {json.dumps(out['gpu_smoke'], indent=1)}")
     if a.json:

@@ -784,6 +784,11 @@ def _blend_texture(ctx, glb):
         st = blendtex.blend_texture_glb(glb, tmp, views, power=cfg.get("power", 4), scale=cfg.get("scale", 1),
                                         max_side=cfg.get("max_side", 8192), log=log)
         tmp.replace(glb)
+        # CPU use that was not asked for is reported with its cause, like the COLMAP / OpenMVS fallbacks
+        if st.get("gpu_fallback"):
+            ctx.facts.setdefault("gpu_fallbacks", []).append(f"texture blending: GPU attempt failed ({st['gpu_fallback']}), used the CPU")
+        elif st.get("gpu_unavailable") and hardware.resources().gpu != "off":
+            ctx.facts.setdefault("gpu_fallbacks", []).append(f"texture blending: GPU not used ({st['gpu_unavailable']})")
         return {"status": "ok", "method": "multi-view blend", "exposure": gstats, **st}
     except Exception as e:
         return {"status": "error", "method": "multi-view blend", "reason": f"{e.__class__.__name__}: {e}"}

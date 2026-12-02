@@ -46,6 +46,7 @@ class Resources:
     min_free_vram_mb: int           # below this (after the reserve) a GPU step falls back to the CPU
     max_images: int                 # capture-check limit (photos / video frames)
     max_video_gb: float             # largest accepted video upload (streamed to disk, not RAM)
+    splat_cap_scale: str = "auto"   # "auto" (splat budgets follow GPU memory) | "off" | a factor such as "1.5"
 
     def as_dict(self):
         return asdict(self)
@@ -71,6 +72,7 @@ def _defaults():
         "min_free_vram_mb": 1536,
         "max_images": 300,
         "max_video_gb": 4.0,
+        "splat_cap_scale": "auto",
     }
 
 
@@ -80,6 +82,13 @@ def _coerce(name, value):
         v = str(value).strip().lower()
         if name == "gpu" and v not in ("auto", "on", "off"):
             raise ValueError(f"gpu must be auto, on or off (got {value!r})")
+        if name == "splat_cap_scale" and v not in ("auto", "off"):
+            try:
+                ok = float(v) > 0
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"splat_cap_scale must be auto, off or a positive factor (got {value!r})")
         return v
     if typ == "int" or typ is int:
         return int(float(value))
@@ -206,6 +215,37 @@ def gpu_decision(res=None, info=None, need_mb=None):
         return False, (f"{g['name']}: only {free:.0f} MB VRAM free after the {res.vram_reserve_mb} MB reserve "
                        f"(need {need} MB); close GPU-heavy programs or set NAMMA_GPU=on to force")
     return True, f"{g['name']} (driver {g['driver']}, {g['vram_free_mb']:.0f} of {g['vram_total_mb']:.0f} MB free)"
+
+
+# ---------------------------------------------------------------------------------------------- splat budgets
+# The Studio's splat caps (splat_large.RTX_4050_SAFE_CAP, splat_lidar.DENSE_CAP, ...) were measured safe on the team's
+# 6 GB RTX 4050 laptop. A card with more memory gets proportionally more splats (finer detail, proportionally longer
+# training), keeping the same headroom: an 8 GB RTX 5050 / 5060 laptop gets 1.37x. Smaller cards keep the measured
+# numbers (this never lowers a cap), and the factor stops at 2x so models stay viewable on ordinary computers.
+SPLAT_REFERENCE_VRAM_MB = 6141          # nvidia-smi's memory.total for the 6 GB RTX 4050 Laptop GPU
+SPLAT_MAX_SCALE = 2.0
+
+
+def splat_cap_scale(res=None, info=None):
+    """-> factor for the Studio's measured splat caps on this machine (see above); 1.0 without a usable GPU."""
+    res = res or resources()
+    mode = res.splat_cap_scale
+    if mode == "off" or res.gpu == "off":
+        return 1.0
+    if mode != "auto":
+        return float(mode)
+    info = info if info is not None else detect_gpus()
+    g = next((g for g in info.get("gpus", []) if g["index"] == res.gpu_index), None) if info.get("available") else None
+    if not g or not g.get("vram_total_mb"):
+        return 1.0
+    ratio = (g["vram_total_mb"] - res.vram_reserve_mb) / (SPLAT_REFERENCE_VRAM_MB - res.vram_reserve_mb)
+    return round(min(SPLAT_MAX_SCALE, max(1.0, ratio)), 3)
+
+
+def splat_cap(base, res=None, info=None):
+    """A splat cap measured on the 6 GB reference card, scaled for this machine (rounded down to 10,000)."""
+    scale = splat_cap_scale(res, info)
+    return int(base) if scale == 1.0 else int(int(base) * scale) // 10_000 * 10_000
 
 
 # ---------------------------------------------------------------------------------------------- snapshot

@@ -191,3 +191,52 @@ def test_package_carries_a_route_grid_for_in_browser_paths(tmp_path):
     assert allowed == int(np.asarray(layer.free).sum()) > 0
     mpu = nav["metres_per_unit"]
     assert abs(g["cell"] * mpu - 0.05) < 1e-9 and abs(g["origin_xz"][0] * mpu - layer.origin[0]) < 1e-9
+
+
+def _routing_room(tmp_path):
+    import json as _json
+    from namma.core.jsonio import load_strict
+    box_room(tmp_path / "room.glb", size=(5.0, 2.8, 4.0), table=True)
+    r = mesh_import.import_mesh(tmp_path / "room.glb", tmp_path / "projects", title="Walk", source_note="",
+                                log=None, repair=False)
+    run = Path(r["project_dir"]) / "runs" / r["run_id"]
+    pkg = _json.loads((run / "90_package" / "scene_package.json").read_text(encoding="utf-8"))
+    sv = pkg["start_view"]["position"]
+    return run, [sv[0], sv[2]], pkg["bounds"], load_strict(run / "config.json")["config"]["nav"]
+
+
+def test_walking_paths_work_from_a_package_only_copy(tmp_path):
+    """A project copied or shared as its scene package only (no 85_navgeom stage folder: the 2026-11-29 'Home' space
+    moved from another computer) answered every 'Show walking path' with 'No walkable floor could be extracted'.
+    The package carries the same geometry, status and scale, and paths must come out identical."""
+    import shutil as _shutil
+    from namma.studio import routing
+    run, start, b, nav = _routing_room(tmp_path)
+    goal = [(b["min"][0] + b["max"][0]) / 2 + 1.0, 0.75, (b["min"][2] + b["max"][2]) / 2 + 1.0]
+    full = routing.route(run, start, goal, nav)
+    assert full["status"] == "unverified" and len(full["polyline_model"]) >= 2
+    for d in run.iterdir():
+        if d.is_dir() and d.name != "90_package":
+            _shutil.rmtree(d)
+    assert not (run / "85_navgeom").exists()
+    src = routing.nav_source(run)
+    assert src is not None and src[1]["status"] == "unverified" and src[1]["source"] == "scene_package"
+    copied = routing.route(run, start, goal, nav)
+    assert copied["status"] == "unverified" and copied["polyline_model"] == full["polyline_model"]
+
+
+def test_a_label_inside_a_large_object_gets_a_path_to_the_nearest_open_floor(tmp_path):
+    """The planner snaps a goal at most 1 m (ARCH-028). A label in the middle of a sofa or recliner is further from
+    open floor than that ('Sofa' and 'Recliner' in 'Home' had no path): the Studio routes to the open floor nearest
+    the label within 2.5 m, and says how far it ends from the label."""
+    from namma.studio import routing
+    run, start, b, nav = _routing_room(tmp_path)
+    zc = (b["min"][2] + b["max"][2]) / 2
+    near = routing.route(run, start, [b["max"][0] + 1.2, 0.5, zc], nav)        # 1.2 m beyond a wall
+    assert near["status"] == "unverified" and len(near["polyline_model"]) >= 2
+    assert 1.0 < near["goal_from_label_m"] <= routing.GOAL_NEAR_MAX_M
+    assert "nearest open floor" in near["message"]
+    end = near["polyline_model"][-1]
+    assert b["min"][0] < end[0] < b["max"][0] and b["min"][2] < end[1] < b["max"][2]     # ends on the room's floor
+    far = routing.route(run, start, [b["max"][0] + 4.0, 0.5, zc], nav)
+    assert far["status"] == "goal_not_snappable" and far["polyline_model"] == []

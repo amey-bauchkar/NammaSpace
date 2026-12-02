@@ -423,7 +423,7 @@ def _prepare_photo_fallback(project_dir, archive, work, logs, glb, *, progress, 
             "train": count, "held_out": 0, "start_points": len(points)}, transform
 
 
-def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_000, depth_weight=DEPTH_WEIGHT,
+def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=None, depth_weight=DEPTH_WEIGHT,
                    timeout_s=3 * 3600, progress=None, cancel_file=None, **_):
     """Studio worker task 'splat' for a Polycam LiDAR scan: poses (Phase 2, once), inputs, training, line-up, SPZ,
     package. The splat is trained in the poses' frame; the imported model (runs/<id>/60_texture/lod0.glb) is in
@@ -442,6 +442,9 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
 
     progress = progress or (lambda *_: None)
     pdir = Path(project_dir)
+    from namma.recon import hardware
+    if cap is None:                       # 600,000 measured safe on the 6 GB RTX 4050; more on cards with more memory
+        cap = hardware.splat_cap(600_000)
     options = lidar_options(pdir)
     completions = options.get('room_completion_recipes', {})
     if not isinstance(completions, dict):
@@ -539,7 +542,7 @@ def make_photoreal(project_dir, run_id, *, iters=30000, max_side=1024, cap=600_0
     if dense:
         progress("Placing the start points from every LiDAR reading", 0.11)
         prep["start_points"] = dense_start(train_input)
-        iters, cap = dense_steps(prep["train"]), int(lidar_options(pdir).get("lidar_cap", DENSE_CAP))
+        iters, cap = dense_steps(prep["train"]), int(lidar_options(pdir).get("lidar_cap", hardware.splat_cap(DENSE_CAP)))
         timeout_s = max(timeout_s, 5 * 3600)
     anchored = prep["start"] == "imported_mesh"
     if anchored:

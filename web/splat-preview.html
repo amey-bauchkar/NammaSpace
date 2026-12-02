@@ -29,13 +29,13 @@ renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.01, 2000);
-scene.add(new SparkRenderer({ renderer }));
+scene.add(new SparkRenderer({ renderer, accumExtSplats: true, maxPixelRadius: 1024, maxStdDev: 3.0 }));
 const c = vec('c', new THREE.Vector3(0, 0, 0));
 camera.position.copy(c);
 camera.up.copy(vec('u', new THREE.Vector3(0, 1, 0)));
 camera.lookAt(c.clone().add(vec('f', new THREE.Vector3(0, 0, -1))));
 const t0 = performance.now();
-const splat = new SplatMesh({ url: q.get('ply') });
+const splat = new SplatMesh({ url: q.get('ply'), extSplats: true });   // full-precision centres / SH
 scene.add(splat);
 splat.initialized.then(() => {
   document.getElementById('hud').textContent = `${splat.packedSplats.numSplats.toLocaleString()} splats, loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s · WASD + mouse`;

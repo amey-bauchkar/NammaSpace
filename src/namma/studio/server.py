@@ -41,6 +41,7 @@ from namma.studio import routing
 from namma.studio.jobs import JobError, JobManager
 from namma.studio.polycam_bridge import BridgeError
 from namma.studio.package import publish_static_site
+from namma.studio.profiles import COMMON as PROFILE_COMMON
 from namma.studio.profiles import PROFILES
 from namma.studio.projects import ProjectError, ProjectStore, safe_filename
 
@@ -54,6 +55,13 @@ ALLOWED_PROJECT_FILES = [re.compile(r"^runs/run-[0-9-a-z]+/90_package/.+$"), re.
                          re.compile(r"^published/run-[0-9-a-z]+/.+$")]
 POI_FIELDS = {"name", "category", "aliases", "position", "view"}
 VERSION = "13.0.0"
+
+
+def _splat_env_brief(gpu):
+    """Can the splat trainer drive this GPU? (RTX 50 cards need the CUDA 12.8 build: namma.recon.splat_env)"""
+    from namma.recon import splat_env
+    st = splat_env.status_nowait(gpu_info=gpu)
+    return {k: st.get(k) for k in ("ok", "reason", "route_needed", "torch", "gsplat")}
 
 
 class ApiError(Exception):
@@ -113,6 +121,8 @@ class Studio:
                 "hardware": {"gpu": gpu["gpus"][0]["name"] if gpu["available"] else None,
                              "gpu_reason": gpu["reason"], "gpu_steps": (tools.get("paths") or {}).get("gpu_steps", []),
                              "ram_budget_gb": hardware.resources().ram_budget_gb,
+                             "splat_env": _splat_env_brief(gpu),
+                             "splat_cap_scale": hardware.splat_cap_scale(info=gpu),
                              "projects_onedrive_synced": hardware.onedrive_synced(self.store.root)}}
 
     def recommendation(self, pid):
@@ -290,8 +300,10 @@ class Studio:
         poi = next((p for p in self.list_pois(pid, rid) if p["poi_id"] == body.get("poi_id")), None)
         if poi is None:
             raise ApiError(404, "ROUTE-POI", "unknown place label")
-        cfg = load_strict(run_dir / "config.json")["config"]
-        return routing.route(run_dir, body["start"], poi["position"], cfg["nav"], request_id=f"studio-{secrets.token_hex(3)}")
+        # the run's own walking settings; a run shared without its config.json walks with the current defaults
+        cfg = load_strict(run_dir / "config.json")["config"] if (run_dir / "config.json").exists() else {}
+        nav = cfg.get("nav") or PROFILE_COMMON["nav"]
+        return routing.route(run_dir, body["start"], poi["position"], nav, request_id=f"studio-{secrets.token_hex(3)}")
 
     def publish(self, pid, rid, lods=None):
         run_dir = self.store.run_dir(pid, rid)

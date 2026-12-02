@@ -26,13 +26,44 @@ START_MOVE_MAX_M = 1.0
 # halves), so when no such path exists the planner tries ONCE more with this minimum (a slim adult, sideways) and
 # says so - such a path is never shown as validated.
 TIGHT_RADIUS_M = 0.18
+# A label stands in the middle of its object; the planner snaps a goal at most 1 m (ARCH-028 policy, unchanged). For a
+# sofa, bed or recliner the nearest open floor is often further, so the Studio then asks for a path to the nearest
+# open floor within this distance of the label - an explicit, reported goal (never a silent snap).
+GOAL_NEAR_MAX_M = 2.5
 GEOMETRIC_CHECKS = ("clearance_ok", "inside_walkable_region", "route_finite", "start_matches_request",
                     "goal_within_snap_limit")
 
 
+def nav_source(run_dir):
+    """-> (floor / obstacle geometry path, nav metadata {status, metres_per_unit, scale_basis}) or None.
+
+    The navgeom stage's own files when the run has them; otherwise the copies inside the run's scene package. A
+    project copied or shared as its package only (no intermediate stage folders: every imported 3D Scan / Polycam
+    space moved between computers) keeps the same geometry, status and scale there (package.py writes them from
+    85_navgeom), and walking paths must keep working from it."""
+    run_dir = Path(run_dir)
+    stage = run_dir / "85_navgeom"
+    if (stage / "navgeom.json").exists() and (stage / "geometry.if04.json").exists():
+        return stage / "geometry.if04.json", load_strict(stage / "navgeom.json")
+    pkg = run_dir / "90_package"
+    if not (pkg / "scene_package.json").exists():
+        return None
+    nav = load_strict(pkg / "scene_package.json").get("navigation") or {}
+    rel = nav.get("geometry")
+    if not isinstance(rel, str) or not rel:
+        return None
+    geom = (pkg / rel).resolve()
+    if pkg.resolve() not in geom.parents or not geom.exists():      # a package file only, never a path outside it
+        return None
+    mpu = nav.get("metres_per_unit")
+    if not isinstance(mpu, (int, float)) or not mpu > 0:
+        return None
+    return geom, {"status": nav.get("status"), "metres_per_unit": float(mpu), "scale_basis": nav.get("scale_basis"),
+                  "source": "scene_package"}
+
+
 def _layer(run_dir, cfg_nav, radius_m=None):
-    geom_path = Path(run_dir) / "85_navgeom" / "geometry.if04.json"
-    meta = load_strict(Path(run_dir) / "85_navgeom" / "navgeom.json")
+    geom_path, meta = nav_source(run_dir)
     radius = radius_m or cfg_nav["agent_radius_m"]
     key = (str(geom_path), geom_path.stat().st_mtime_ns, radius)
     with _LOCK:
@@ -49,12 +80,15 @@ def route(run_dir, start_model_xz, goal_model_xyz, cfg_nav, request_id="studio")
     out = _route(run_dir, start_model_xz, goal_model_xyz, cfg_nav, request_id)
     if out.get("start_moved_m") and out.get("message"):
         out["message"] += f" (Started from the nearest clear floor, {out['start_moved_m']:.2f} m from where you stand.)"
+    if out.get("goal_from_label_m") and out.get("polyline_model"):
+        out["message"] += (f" (The label stands inside the object: the path ends at the nearest open floor, "
+                           f"{out['goal_from_label_m']:.2f} m from it.)")
     return out
 
 
 def _route(run_dir, start_model_xz, goal_model_xyz, cfg_nav, request_id):
-    nav_meta_path = Path(run_dir) / "85_navgeom" / "navgeom.json"
-    if not nav_meta_path.exists() or load_strict(nav_meta_path).get("status") != "unverified":
+    src = nav_source(run_dir)
+    if src is None or src[1].get("status") != "unverified":
         return {"status": "unavailable", "title": "Walking paths are not available for this model",
                 "message": "No walkable floor could be extracted (see the quality report).", "polyline_model": []}
     geometry, nav, meta = _layer(run_dir, cfg_nav)
@@ -84,8 +118,17 @@ def _route(run_dir, start_model_xz, goal_model_xyz, cfg_nav, request_id):
                            "open area (or jump to a photo viewpoint) and try again.")
         return out
     if res["status"] == "goal_not_snappable":
+        # the label is inside a large object: walk to the open floor nearest to it instead (reported, see route())
+        cell, d = nav.nearest_free(goal, GOAL_NEAR_MAX_M)
+        if cell is not None:
+            goal = list(nav.centre(cell))
+            out["goal_from_label_m"] = round(float(d), 2)
+            req = make_request(request_id, nav, start, goal_xz=goal)
+            res = plan_route(nav, req)
+            out["status"] = res["status"]
+    if res["status"] == "goal_not_snappable":
         out.update(title="No reachable floor next to this place",
-                   message="There is no reconstructed open floor within 1 m of the label.")
+                   message=f"There is no reconstructed open floor within {GOAL_NEAR_MAX_M:g} m of the label.")
         return out
     tight = False
     radius = cfg_nav["agent_radius_m"]

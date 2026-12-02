@@ -73,7 +73,7 @@ def test_gpu_blend_matches_cpu_blend(tmp_path, monkeypatch):
         return np.asarray(Image.open(io.BytesIO(bytes(b)[bv["byteOffset"]: bv["byteOffset"] + bv["byteLength"]])), np.float32)
     out = {}
     for dev, ok in (("cpu", False), ("gpu", True)):
-        monkeypatch.setattr(blendtex, "_gpu_blend_ok", lambda ok=ok: ok)
+        monkeypatch.setattr(blendtex, "_gpu_blend_status", lambda ok=ok: (ok, "test"))
         try:
             st = blendtex.blend_texture_glb(src, tmp_path / f"{dev}.glb", views, scale=1, max_side=512, log=lambda m: None)
         except Exception as e:                       # noqa: BLE001 - a machine without a usable GPU
@@ -170,3 +170,80 @@ def test_only_unobserved_nearby_coplanar_texels_are_inferred():
     np.testing.assert_array_equal(filled,[False,False,True,False,False])
     np.testing.assert_array_equal(out[~filled],rgb[~filled])
     assert 0 < out[2,0] < 1 and np.all(out[2,1:] == 0)
+
+
+def _texture_of(p):
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from namma.recon.glb import read_glb
+    doc, b = read_glb(p)
+    bv = doc["bufferViews"][doc["images"][0]["bufferView"]]
+    return np.asarray(Image.open(io.BytesIO(bytes(b)[bv["byteOffset"]: bv["byteOffset"] + bv["byteLength"]])), np.float32)
+
+
+def test_plan_gpu_chunks_stays_inside_the_vram_budget():
+    from namma.recon import blendtex as bt
+    for free_mb in (400, 1000, 2500, 3300):
+        for n in (10_000, 6_000_000, 60_000_000):
+            chunk, batch = bt.plan_gpu_chunks(n, free_mb * 2**20, 100 * 2**20)
+            assert 1 <= chunk <= n and batch >= 250_000
+            if chunk > 250_000:                       # above the floor the plan must fit the budget
+                assert chunk * bt.RESIDENT_BYTES_PER_TEXEL + batch * bt.BATCH_BYTES_PER_TEXEL <= (free_mb - 100) * 2**20
+    assert bt.plan_gpu_chunks(1000, 3000 * 2**20, 0)[0] == 1000          # small atlas: one chunk
+    assert bt.plan_gpu_chunks(60_000_000, 3000 * 2**20, 0)[0] < 60_000_000   # huge atlas on 4 GB: several chunks
+
+
+def test_chunked_gpu_blend_equals_single_chunk(tmp_path, monkeypatch):
+    import numpy as np
+    import pytest
+
+    from namma.recon import blendtex
+    pytest.importorskip("cupy")
+    src, views = _quad_scene(tmp_path)
+    if not blendtex._gpu_blend_ok():
+        pytest.skip("no usable GPU here")
+    out = {}
+    real = blendtex.plan_gpu_chunks
+    for name, chunk in (("whole", None), ("chunked", 5000)):
+        monkeypatch.setattr(blendtex, "plan_gpu_chunks",
+                            (lambda n, f, e, **k: real(n, f, e, **k)) if chunk is None
+                            else (lambda n, f, e, c=chunk, **k: (c, 250_000)))
+        st = blendtex.blend_texture_glb(src, tmp_path / f"{name}.glb", views, scale=1, max_side=512, log=lambda m: None)
+        assert st["device"] == "gpu" and "gpu_fallback" not in st and st["photos_used"] == 3
+        out[name] = _texture_of(tmp_path / f"{name}.glb")
+    assert np.abs(out["whole"] - out["chunked"]).max() <= 1
+
+
+def test_cpu_use_is_explained_and_gpu_on_refuses_it(tmp_path, monkeypatch):
+    import pytest
+
+    from namma.recon import blendtex
+    src, views = _quad_scene(tmp_path)
+    monkeypatch.setattr(blendtex, "_gpu_blend_status", lambda: (False, "CUDA unusable (test)"))
+    monkeypatch.setattr(blendtex, "_gpu_required", lambda: False)
+    st = blendtex.blend_texture_glb(src, tmp_path / "cpu.glb", views, scale=1, max_side=512, log=lambda m: None)
+    assert st["device"] == "cpu" and st["gpu_unavailable"] == "CUDA unusable (test)"
+    monkeypatch.setattr(blendtex, "_gpu_required", lambda: True)
+    with pytest.raises(RuntimeError, match="required"):
+        blendtex.blend_texture_glb(src, tmp_path / "x.glb", views, scale=1, max_side=512, log=lambda m: None)
+
+
+def test_gpu_failure_is_reported_and_gpu_on_raises(tmp_path, monkeypatch):
+    import pytest
+
+    from namma.recon import blendtex
+
+    def boom(*a, **k):
+        raise MemoryError("simulated out of VRAM")
+    src, views = _quad_scene(tmp_path)
+    monkeypatch.setattr(blendtex, "_gpu_blend_status", lambda: (True, "fake GPU"))
+    monkeypatch.setattr(blendtex, "_blend_views_gpu", boom)
+    monkeypatch.setattr(blendtex, "_gpu_required", lambda: False)
+    st = blendtex.blend_texture_glb(src, tmp_path / "cpu.glb", views, scale=1, max_side=512, log=lambda m: None)
+    assert st["device"] == "cpu" and "simulated out of VRAM" in st["gpu_fallback"]
+    monkeypatch.setattr(blendtex, "_gpu_required", lambda: True)
+    with pytest.raises(MemoryError):
+        blendtex.blend_texture_glb(src, tmp_path / "x.glb", views, scale=1, max_side=512, log=lambda m: None)

@@ -36,6 +36,23 @@ python scripts/setup_tools.py --cuda
 python scripts/hw_diag.py --gpu-smoke
 ```
 
+**Photoreal view (optional, NVIDIA GPU).** Gaussian splats are trained in a separate Python 3.10 environment in
+`tools/splat-env`. One command installs the build this computer's GPU needs and tests it. It fetches its installer
+(uv 0.9.5, 20 MB, checked against GitHub's published SHA-256) and Python 3.10 into `tools/` itself:
+
+```bash
+python scripts/setup_splat_env.py
+```
+
+- GTX 10 to RTX 40 series: PyTorch 2.4.1 (CUDA 12.4) and gsplat's ready-built wheel; nothing else to install.
+- RTX 50 series (e.g. an RTX 5050 or 5060 laptop, 8 GB): PyTorch 2.7.1 (CUDA 12.8) and gsplat compiled on the
+  computer once (10–30 minutes). The CUDA 12.4 build cannot run on these GPUs at all. Install first: the latest NVIDIA
+  driver, the [CUDA Toolkit 12.8 or 12.9](https://developer.nvidia.com/cuda-12-8-1-download-archive) (not 13), and
+  [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with "Desktop development with C++".
+
+Check at any time with `python scripts/setup_splat_env.py --check` or `python scripts/hw_diag.py --splat-smoke`.
+Splat budgets grow with GPU memory (×1.37 on 8 GB; `splat_cap_scale` in [HARDWARE.md](HARDWARE.md)).
+
 **LiDAR exports (optional).** Inspection needs nothing extra; experimental meshing needs Open3D
 (`python -m pip install -r requirements-lidar.txt`). See [RECORD3D_LIDAR.md](RECORD3D_LIDAR.md).
 

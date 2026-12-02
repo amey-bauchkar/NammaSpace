@@ -13,5 +13,7 @@
   "vram_reserve_mb": 768,
   "min_free_vram_mb": 1536,
   "max_images": 300,
-  "max_video_gb": 4.0
+  "max_video_gb": 4.0,
+  "_splat_cap_scale": "auto: the Studio's splat budgets (measured on a 6 GB RTX 4050) grow with GPU memory, e.g. x1.37 on an 8 GB RTX 5050; off: the measured numbers; or a factor such as 1.2",
+  "splat_cap_scale": "auto"
 }

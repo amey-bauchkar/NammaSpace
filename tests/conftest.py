@@ -72,3 +72,14 @@ def proto(tmp_path_factory):
     finally:
         sys.argv, sys.dont_write_bytecode = argv, no_pyc
     return mod
+
+
+@pytest.fixture(autouse=True)
+def _measured_splat_caps(monkeypatch):
+    """The Studio's splat budgets as measured on the 6 GB reference card, whatever GPU runs the tests (they grow with
+    GPU memory otherwise: namma.recon.hardware.splat_cap)."""
+    from namma.recon import hardware
+    monkeypatch.setenv("NAMMA_SPLAT_CAP_SCALE", "off")
+    hardware.resources.cache_clear()
+    yield
+    hardware.resources.cache_clear()

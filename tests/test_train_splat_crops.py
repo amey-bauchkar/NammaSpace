@@ -247,3 +247,155 @@ def test_absgrad_is_enabled_on_renderer_and_strategy_together(tmp_path, monkeypa
              "--iters","1","--strategy","default","--absgrad"])
     assert observed["raster"] and observed["strategy"]["absgrad"]
     assert observed["strategy"]["grow_grad2d"] == .0008
+
+
+def test_photos_as_jpeg_train_on_the_same_pixels(tmp_path, monkeypatch):
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    from PIL import Image
+    g, s = fake_gsplat([])
+    monkeypatch.setitem(sys.modules, "gsplat", g)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy", s)
+    monkeypatch.setenv("NAMMA_SPLAT_DEVICE", "cpu")
+    ts = importlib.reload(importlib.import_module("train_splat"))
+    write_dataset(tmp_path, W=64, H=48)
+    f = tmp_path / "images" / "0000.jpg"
+    photo = ts.JpegPhoto(f.read_bytes(), (48, 64, 3))
+    assert photo.shape[:2] == (48, 64)
+    assert torch.equal(photo.to("cpu"), torch.from_numpy(np.array(Image.open(f).convert("RGB"))))
+    made = []
+
+    class Counted(ts.JpegPhoto):
+        def __init__(self, *args):
+            super().__init__(*args)
+            made.append(self)
+    monkeypatch.setattr(ts, "JpegPhoto", Counted)
+    out = tmp_path / "room.ply"
+    args = ["--model", str(tmp_path / "model"), "--images", str(tmp_path / "images"), "--out", str(out),
+            "--iters", "2", "--strategy", "none", "--photos-as-jpeg"]
+    ts.main(args + ["--max-side", "64"])
+    assert out.is_file() and len(made) == 4                       # used at their own size: kept as JPEG bytes
+    ts.main(args + ["--max-side", "32"])
+    assert len(made) == 4                                         # resized: held as pixels, as before
+
+
+def test_faint_splats_are_pruned_while_growing_and_after(tmp_path, monkeypatch):
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    g, s = fake_gsplat([])
+    seen, removed = {}, []
+
+    class Default(s.MCMCStrategy):
+        def __init__(self, **kw):
+            seen.update(kw)
+
+        def initialize_state(self, scene_scale):
+            return {}
+    s.DefaultStrategy = Default
+    ops = types.ModuleType("gsplat.strategy.ops")
+    ops.remove = lambda params, opts, state, mask: removed.append((int(mask.sum()), len(mask)))
+    s.ops = ops
+    monkeypatch.setitem(sys.modules, "gsplat", g)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy", s)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy.ops", ops)
+    monkeypatch.setenv("NAMMA_SPLAT_DEVICE", "cpu")
+    ts = importlib.reload(importlib.import_module("train_splat"))
+    write_dataset(tmp_path, W=16, H=12)
+    ts.main(["--model", str(tmp_path / "model"), "--images", str(tmp_path / "images"), "--out", str(tmp_path / "o.ply"),
+             "--iters", "1000", "--strategy", "default", "--prune-opa", "0.02", "--late-prune-opa", "0.6",
+             "--revised-opacity"])
+    assert seen["prune_opa"] == 0.02 and seen["revised_opacity"] is True
+    assert removed == [(50, 50)]          # start opacity 0.5 < 0.6: once, at the last step of the second half
+
+
+def _trainer_on_cpu(monkeypatch):
+    g, s = fake_gsplat([])
+    monkeypatch.setitem(sys.modules, "gsplat", g)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy", s)
+    monkeypatch.setenv("NAMMA_SPLAT_DEVICE", "cpu")
+    return importlib.reload(importlib.import_module("train_splat"))
+
+
+def test_depth_needle_and_vignetting_terms(monkeypatch):
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    ts = _trainer_on_cpu(monkeypatch)
+    md = torch.full((6, 8), 2.0)
+    rd, valid = md + 0.5, torch.ones(6, 8, dtype=torch.bool)
+    flat = torch.full((1, 24, 32, 3), 0.5)                       # no edges: plain log-L1 along x plus along y
+    assert abs(float(ts.log_l1(rd, md, valid)) - np.log(1.5)) < 1e-6
+    assert abs(float(ts.edge_aware_log_l1(rd, md, flat, valid)) - 2 * np.log(1.5)) < 1e-6
+    edge = flat.clone()
+    edge[..., :16, :], edge[..., 16:, :] = 0.0, 1.0              # black | white: the 6 x-pairs across it count exp(-1)
+    expected = np.log(1.5) * ((36 + 6 * np.exp(-1)) / 42 + 1)
+    assert abs(float(ts.edge_aware_log_l1(rd, md, edge, valid)) - expected) < 1e-6
+    some = valid.clone()
+    some[:, 4:] = False                                          # only valid LiDAR pixels count
+    expected = np.log(1.5) * ((18 + 6 * np.exp(-1)) / 24 + 1)
+    assert abs(float(ts.edge_aware_log_l1(rd, md, edge, some)) - expected) < 1e-6
+    disc = torch.log(torch.tensor([[0.02, 0.02, 1e-4]]))
+    blob = torch.log(torch.tensor([[0.02, 0.02, 0.02]]))
+    needle = torch.log(torch.tensor([[0.2, 0.005, 1e-4]]))
+    assert float(ts.erank_penalty(disc)) < 1e-3 and float(ts.erank_penalty(blob)) == 0.0
+    assert float(ts.erank_penalty(needle)) > 2.0
+    K = torch.tensor([[100.0, 0, 16], [0, 100.0, 12], [0, 0, 1]])
+    assert torch.equal(ts.vignette_gain(torch.zeros(3, 3), K, 32, 24), torch.ones(24, 32, 3))
+    v = ts.vignette_gain(torch.tensor([[-0.5, 0.0, 0.0]] * 3), K, 32, 24)
+    assert float(v[12, 16].min()) > 0.999 and float(v[0, 0].max()) < float(v[12, 16].min())
+
+
+def test_trainer_runs_with_the_camera_model_depth_and_needle_terms(tmp_path, monkeypatch):
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    ts = _trainer_on_cpu(monkeypatch)
+    write_dataset(tmp_path, W=64, H=48)
+    out = tmp_path / "e.ply"
+    base = ["--model", str(tmp_path / "model"), "--images", str(tmp_path / "images"), "--out", str(out),
+            "--iters", "6", "--strategy", "none", "--depth-dir", str(tmp_path / "depth")]
+    with pytest.raises(SystemExit):
+        ts.main(base + ["--exposure-model"])                      # a form of --appearance
+    ts.main(base + ["--appearance", "--exposure-model", "--depth-loss", "edge-logl1", "--depth-weight", "0.2",
+                    "--erank-reg", "0.01", "--erank-from", "0", "--sh-decay", "1e-4"])
+    summary = json.loads(out.with_suffix(".json").read_text())
+    assert summary["depth_loss"] == "edge-logl1" and summary["erank_reg"] == 0.01 and summary["sh_decay"] == 1e-4
+    vig = summary["exposure_model"]["vignetting_rgb_r2_r4_r6"]
+    assert len(vig) == 3 and all(len(row) == 3 for row in vig)
+
+
+def test_revised_opacity_keeps_split_children_finite(tmp_path, monkeypatch):
+    """gsplat's revised split gives each child logit(1 - sqrt(1 - sigmoid(o))), which is +inf from o = 16.7 (the
+    sigmoid rounds to 1.0 in float32). With --revised-opacity the trainer holds o at or below 15 before every growth
+    step; without it nothing changes."""
+    global torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("plyfile")
+    g, s = fake_gsplat([])
+    seen = []
+
+    class Default(s.MCMCStrategy):
+        def __init__(self, **kw):
+            pass
+
+        def initialize_state(self, scene_scale):
+            return {}
+
+        def step_post_backward(self, params, opts, state, step, info, packed=False):
+            seen.append(float(params["opacities"].max()))
+            with torch.no_grad():
+                params["opacities"].data.fill_(18.0)          # where long training takes the most solid splats
+    s.DefaultStrategy = Default
+    monkeypatch.setitem(sys.modules, "gsplat", g)
+    monkeypatch.setitem(sys.modules, "gsplat.strategy", s)
+    monkeypatch.setenv("NAMMA_SPLAT_DEVICE", "cpu")
+    ts = importlib.reload(importlib.import_module("train_splat"))
+    write_dataset(tmp_path, W=16, H=12)
+    args = ["--model", str(tmp_path / "model"), "--images", str(tmp_path / "images"), "--iters", "5", "--strategy", "default"]
+    ts.main(args + ["--out", str(tmp_path / "a.ply"), "--revised-opacity"])
+    assert len(seen) == 5 and max(seen[1:]) == 15.0
+    seen.clear()
+    ts.main(args + ["--out", str(tmp_path / "b.ply")])
+    assert len(seen) == 5 and min(seen[1:]) > 17.5
