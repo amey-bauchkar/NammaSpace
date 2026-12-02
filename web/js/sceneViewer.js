@@ -52,15 +52,25 @@ function setLoading(step, frac = null, bytes = '') {
 
 const mb = (b) => `${(b / 2 ** 20).toFixed(1)} MB`;
 
-const QUALITY = { default: { pixelRatio: 1.75, anisotropy: 4 }, high: { pixelRatio: 2, anisotropy: 16 },
+const QUALITY = { default: { pixelRatio: 2, anisotropy: 4 }, high: { pixelRatio: Infinity, anisotropy: 16 },
   low: { pixelRatio: 1, anisotropy: 4 } };
+
+// Spark renderer settings for our splats (trained in gsplat's antialiased mode, which Spark's default blur matches).
+// accumExtSplats: the per-frame buffers Spark gathers every splat into for sorting and drawing keep the meshes'
+// extended precision (without it, extSplats on the mesh is packed back to 16-bit centres for drawing).
+// maxPixelRadius 1024 (default 512): splats just in front of the camera (a corridor wall half a metre away on a HiDPI
+// screen) are drawn at full size instead of shrunk, with gaps. maxStdDev 3 (default sqrt 8): nearer gsplat's 3.33-sigma
+// extent, so splat edges are not cut hard.
+const SPARK_OPTIONS = { accumExtSplats: true, maxPixelRadius: 1024, maxStdDev: 3.0 };
 
 class SceneApp {
   constructor(canvas) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
-    // ?quality=high: full device pixel ratio (up to 2) and 16x anisotropic filtering (sharper textures at glancing
-    // angles); ?quality=low: pixel ratio 1 for weak integrated graphics. Default unchanged (1.75, 4x).
+    // Default: the screen's own pixel ratio up to 2 (a canvas below it is upscaled by the browser, which blurs the
+    // splats on HiDPI screens; 1.75 before 2026-12-02). ?quality=high: the full device pixel ratio (3 on most phones)
+    // and 16x anisotropic filtering (sharper mesh textures at glancing angles); ?quality=low: pixel ratio 1 for weak
+    // integrated graphics.
     this.quality = QUALITY[params.get('quality')] || QUALITY.default;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio));
     this.scene = new THREE.Scene();
@@ -209,9 +219,11 @@ async function openStudioSplat(app, projectId) {
   const modelUrl = `/files/${projectPath}/runs/${view.run_id}/90_package/model.spz`;
   setLoading('Loading the Gaussian splat…', 0.2);
   const { SparkRenderer, SplatMesh } = await import('../vendor/spark/spark.module.js');
-  app.spark = new SparkRenderer({ renderer: app.renderer });
+  app.spark = new SparkRenderer({ renderer: app.renderer, ...SPARK_OPTIONS });
   app.scene.add(app.spark);
-  const splat = new SplatMesh({ url: modelUrl });
+  // extSplats: Spark's default packing stores centres as 16-bit floats (4-8 mm steps a few metres from the origin),
+  // which jitters fine detail and thin objects; the extended packing keeps 32-bit centres and finer SH / rotations
+  const splat = new SplatMesh({ url: modelUrl, extSplats: true });
   await splat.initialized;
   splat.matrixAutoUpdate = false;
   splat.matrix.copy(transform);
@@ -703,11 +715,13 @@ async function loadSplat(ctx, requested = false) {
     }),
     import('../vendor/spark/spark.module.js')]);
   if (!app.spark) {
-    app.spark = new spark.SparkRenderer({ renderer: app.renderer });
+    app.spark = new spark.SparkRenderer({ renderer: app.renderer, ...SPARK_OPTIONS });
     app.scene.add(app.spark);
   }
   const type = s.format === 'spz' ? 'spz' : 'ply';
-  const mesh = new spark.SplatMesh({ fileBytes: bytes, fileType: spark.SplatFileType ? spark.SplatFileType[type.toUpperCase()] : type });
+  // extSplats: full-precision centres, SH and rotations on the GPU (default packing: 16-bit centres, 6-bit SH 3)
+  const mesh = new spark.SplatMesh({ fileBytes: bytes, fileType: spark.SplatFileType ? spark.SplatFileType[type.toUpperCase()] : type,
+    extSplats: true });
   await mesh.initialized;
   if (params.get('adaptiveSplats') === '1') {
     await mesh.createLodSplats({ quality: true });

@@ -12,6 +12,7 @@ gsplat 1.5.3 with the MCMC strategy: the number of splats is capped (--cap), whi
 GPU; photos are scaled to --max-side px. Progress lines "step N/M loss L psnr P splats K" go to stdout (Studio log).
 """
 import argparse
+import io
 import json
 import math
 import os
@@ -31,6 +32,18 @@ from gsplat.strategy import MCMCStrategy
 import splat_crops                          # scripts/splat/splat_crops.py (full-resolution crop training)
 
 C0 = 0.28209479177387814                     # SH band-0 constant
+
+
+class JpegPhoto:
+    """A training photo kept as its JPEG file's bytes (--photos-as-jpeg) and decoded when a step uses it: ~150 KB of RAM
+    instead of 2.4 MB per 1024 px photo, ~5 ms per decode. Stands in for the (H, W, 3) uint8 tensor: .shape and .to()."""
+
+    def __init__(self, data, shape):
+        self.data, self.shape = data, tuple(shape)
+
+    def to(self, device, non_blocking=False):
+        with Image.open(io.BytesIO(self.data)) as pic:
+            return torch.from_numpy(np.array(pic.convert("RGB"))).to(device, non_blocking=non_blocking)
 
 
 # --------------------------------------------------------------------------------------------- COLMAP text model
@@ -132,6 +145,47 @@ def render(params, viewmat, K, W, H, sh_degree, mode="RGB", *, absgrad=False):
                          rasterize_mode="antialiased", render_mode=mode, **({"absgrad": True} if absgrad else {}))
 
 
+def log_l1(rd, md, valid):
+    """DN-Splatter's LogL1 depth term: mean log(1 + |rendered - LiDAR|) in metres."""
+    return torch.log1p((rd[valid] - md[valid]).abs()).mean()
+
+
+def edge_aware_log_l1(rd, md, photo, valid):
+    """DN-Splatter's EdgeAwareLogL1 (Turkulainen et al., WACV 2025), as in its code: log(1 + |rendered - LiDAR|) in
+    metres, weighted by exp(-|photo gradient|) along x and along y (the two means added), so depth counts less at photo
+    edges, where a 256x192 LiDAR map blurs thin things and depth steps. Its paper's weight is 0.2.
+    rd, md: (h, w) rendered / measured depth on the LiDAR grid; photo: (1, H, W, 3) in [0, 1]; valid: (h, w)."""
+    g = Fn.interpolate(photo.permute(0, 3, 1, 2), size=md.shape, mode="area")[0]       # the photo on the LiDAR grid
+    err = torch.log1p((rd - md).abs())
+    wx = torch.exp(-(g[:, :, :-1] - g[:, :, 1:]).abs().mean(0))
+    wy = torch.exp(-(g[:, :-1, :] - g[:, 1:, :]).abs().mean(0))
+    vx, vy = valid[:, :-1], valid[:-1, :]
+    loss = err.sum() * 0
+    if vx.any():
+        loss = loss + (wx * err[:, :-1])[vx].mean()
+    if vy.any():
+        loss = loss + (wy * err[:-1, :])[vy].mean()
+    return loss
+
+
+def erank_penalty(log_scales):
+    """Effective-rank regulariser (Hyung et al., NeurIPS 2024): 0 for discs and blobs (effective rank >= 2), steep for
+    needles and thin ribbons (rank -> 1), which smear into streaks when seen from the side."""
+    var = torch.exp(2 * log_scales)
+    q = var / var.sum(1, keepdim=True)
+    erank = torch.exp(-(q * torch.log(q.clamp_min(1e-12))).sum(1))
+    return torch.relu(-torch.log(erank - 1 + 1e-5)).mean()
+
+
+def vignette_gain(vig, K, W, H):
+    """Radial chromatic vignetting shared by every photo of one camera: per channel 1 + a r^2 + b r^4 + c r^6, r in
+    normalised camera coordinates (independent of the photo's size or crop). vig: (3, 3) [channel, power]."""
+    u = (torch.arange(W, device=vig.device) + 0.5 - K[0, 2]) / K[0, 0]
+    v = (torch.arange(H, device=vig.device) + 0.5 - K[1, 2]) / K[1, 1]
+    r2 = (v[:, None] ** 2 + u[None, :] ** 2)[..., None]
+    return 1 + vig[:, 0] * r2 + vig[:, 1] * r2 ** 2 + vig[:, 2] * r2 ** 3
+
+
 def psnr_of(a, b):
     return -10 * math.log10(max(1e-10, float(((a - b) ** 2).mean())))
 
@@ -202,6 +256,15 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--absgrad", action="store_true")
     ap.add_argument("--grow-grad2d", type=float, default=None)
+    ap.add_argument("--prune-opa", type=float, default=None,
+                    help="default/budgeted growth: prune splats fainter than this while growing (gsplat: 0.005). With "
+                         "the opacity penalty, half the splats fade below 0.02 and add nothing (Home 2026-12-02: "
+                         "1.46 M -> 0.70 M at 0.02, same scores); pruned there, budgeted growth reuses the room")
+    ap.add_argument("--late-prune-opa", type=float, default=0.0,
+                    help="after growth stops, remove splats fainter than this every 1000 steps (time and memory)")
+    ap.add_argument("--revised-opacity", action="store_true",
+                    help="default/budgeted growth: a splat split in two gives each child opacity 1 - sqrt(1 - o), so "
+                         "the pair covers what the parent did (Revising Densification, gsplat's revised_opacity)")
     ap.add_argument("--depth-edge-mask", action="store_true")
     ap.add_argument("--bilateral-appearance", action="store_true")
     ap.add_argument("--blur-motion", help="JSON per image SE3 displacement over exposure, in camera coordinates")
@@ -210,6 +273,20 @@ def main(argv=None):
                     help="maximum seed distance as a multiple of camera spread; 0 uses the prepared seed inventory")
     ap.add_argument("--pose-opt", action="store_true", help="correct each camera's pose while training")
     ap.add_argument("--appearance", action="store_true", help="per-photo colour gain + offset (auto exposure)")
+    ap.add_argument("--exposure-model", action="store_true",
+                    help="with --appearance: instead of 6 free numbers per photo, a camera model in the style of PPISP "
+                         "(NVIDIA, CVPR 2026): per-photo exposure and white balance (3 numbers) and one radial chromatic "
+                         "vignetting shared by all photos. Free per-photo corrections overfit and cannot be set for views "
+                         "nobody photographed")
+    ap.add_argument("--depth-loss", choices=["rel", "logl1", "edge-logl1"], default="rel",
+                    help="rel: |rendered - LiDAR| / LiDAR; logl1: DN-Splatter's log(1 + |rendered - LiDAR|) in metres; "
+                         "edge-logl1: the same, weaker at photo edges (DN-Splatter on iPhone LiDAR: --depth-weight 0.2)")
+    ap.add_argument("--erank-reg", type=float, default=0.0,
+                    help="effective-rank penalty against needle and ribbon splats (paper: 0.01, from 7k of 40k steps)")
+    ap.add_argument("--erank-from", type=float, default=0.175, help="fraction of the steps before --erank-reg starts")
+    ap.add_argument("--sh-decay", type=float, default=0.0,
+                    help="per-step decay of the view-dependent colour (SH bands 1-3): what the photos do not keep "
+                         "asking for fades, so colours seen from untrained angles stay plausible (e.g. 5e-5)")
     ap.add_argument("--holdout", type=int, default=0, help="hold out every N-th photo and score the splat on them")
     ap.add_argument("--eval-pose-steps", type=int, default=150)
     ap.add_argument("--holdout-names", help="text file: exactly these photos are held out (same test set across runs)")
@@ -246,6 +323,12 @@ def main(argv=None):
                     help="save the whole optimiser state to <out>.ckpt every N steps and resume from it when the same "
                          "command is run again (a crash then costs at most N steps; 0 = off). With "
                          "--training-checkpoint it sets that file's interval instead (0 = 4000)")
+    ap.add_argument("--photos-on-cpu", action="store_true",
+                    help="keep the --max-side photos in system RAM (one goes to the GPU per step): ~0.9 MB of "
+                         "GPU memory per 640 px photo freed for splats on small cards")
+    ap.add_argument("--photos-as-jpeg", action="store_true",
+                    help="photos used at their own size (--max-side at least the photo's longer side) stay in RAM as "
+                         "their JPEG bytes and are decoded per step: 1024 px training on a laptop with little RAM")
     ap.add_argument("--crop-size", type=int, default=1024)
     ap.add_argument("--coarse-until", type=float, default=0.3, help="fraction of steps on whole photos at --max-side")
     ap.add_argument("--photo-cache", help="folder for the decoded full-resolution photos (uncompressed; ~36 MB each "
@@ -257,6 +340,8 @@ def main(argv=None):
     own_ckpt = bool(a.checkpoint_every) and not a.training_checkpoint      # <out>.ckpt, any strategy
     if a.absgrad and a.strategy not in ("default", "budgeted"):
         ap.error("--absgrad requires --strategy default or budgeted")
+    if a.exposure_model and not a.appearance:
+        ap.error("--exposure-model is a form of --appearance: use both")
     if a.bilateral_appearance and a.appearance:
         ap.error("evaluate bilateral appearance separately from --appearance")
     if a.blur_motion and (a.strategy != "none" or a.blur_samples < 2 or a.full_res_crops):
@@ -273,8 +358,9 @@ def main(argv=None):
     full_res = a.full_res_crops
     cache_dir = Path(a.photo_cache) if a.photo_cache else Path(a.out).with_suffix(".photo_cache")
     # a big scan (1,500 photos at 1024 px = 3.5 GB) would leave a 6 GB card no room for the splats
-    photos_on_cpu = full_res or len(imgs) * a.max_side ** 2 * 0.75 * 3 > 1.2e9
-    pin = dev == "cuda" and len(imgs) * a.max_side ** 2 * 0.75 * 3 <= 4e9   # page-locking more starves the system
+    photos_on_cpu = full_res or a.photos_on_cpu or len(imgs) * a.max_side ** 2 * 0.75 * 3 > 1.2e9
+    pin = (dev == "cuda" and not a.photos_on_cpu                            # asked for: RAM is short too, do not pin
+           and len(imgs) * a.max_side ** 2 * 0.75 * 3 <= 4e9)               # page-locking more starves the system
     views = []
     for im in imgs:
         f = Path(a.images) / im["name"]
@@ -298,8 +384,12 @@ def main(argv=None):
         dep = None
         if a.depth_dir and (Path(a.depth_dir) / f"{Path(im['name']).stem}.npy").exists():
             dep = torch.from_numpy(np.load(Path(a.depth_dir) / f"{Path(im['name']).stem}.npy").astype(np.float32))
-        img = torch.from_numpy(np.asarray(pic))
-        views.append({"img": (img.pin_memory() if pin else img) if photos_on_cpu else img.to(dev), "K": torch.from_numpy(K),
+        if a.photos_as_jpeg and k >= 1 and f.suffix.lower() in (".jpg", ".jpeg"):
+            img = JpegPhoto(f.read_bytes(), (pic.size[1], pic.size[0], 3))
+        else:
+            img = torch.from_numpy(np.asarray(pic))
+            img = (img.pin_memory() if pin else img) if photos_on_cpu else img.to(dev)
+        views.append({"img": img, "K": torch.from_numpy(K),
                       "viewmat": torch.from_numpy(V), "name": im["name"], "depth": dep, "full": full})
     if len(views) < 3:
         raise SystemExit("fewer than 3 photos with cameras")
@@ -399,6 +489,10 @@ def main(argv=None):
             options.update(absgrad=True, grow_grad2d=a.grow_grad2d or .0008)
         elif a.grow_grad2d is not None:
             options["grow_grad2d"] = a.grow_grad2d
+        if a.prune_opa is not None:
+            options["prune_opa"] = a.prune_opa
+        if a.revised_opacity:
+            options["revised_opacity"] = True
         strategy = strategy_class(refine_stop_iter=int(a.iters * 0.5), reset_every=a.reset_every, refine_every=200, **options)
         strategy.check_sanity(params, opts)
         state = strategy.initialize_state(scene_scale=scene_scale)
@@ -414,6 +508,11 @@ def main(argv=None):
     app = torch.zeros(len(views), 6, device=dev, requires_grad=True)          # log-gain (3) + offset (3)
     if a.appearance:
         extra.append(torch.optim.SparseAdam([app], lr=1e-3) if a.sparse_cams else torch.optim.Adam([app], lr=1e-3))
+    # --exposure-model: app[:, 0] log exposure, app[:, 1:3] log white balance of red / blue (green fixed); the shared
+    # vignetting below. The splats keep the colours of an average exposure without vignetting (what the viewer shows)
+    vig = torch.zeros(3, 3, device=dev, requires_grad=True)
+    if a.exposure_model:
+        extra.append(torch.optim.Adam([vig], lr=1e-3))
 
     def cam_row(table, i):
         """Row i of a per-photo parameter table (a sparse gradient with --sparse-cams)."""
@@ -492,6 +591,8 @@ def main(argv=None):
         with torch.no_grad():
             pose_d.copy_(ck["pose_d"])
             app.copy_(ck["app"])
+            if ck.get("vig") is not None:
+                vig.copy_(ck["vig"])
             if grids is not None:
                 grids.copy_(ck["grids"])
         order, first_step, t0 = ck["order"], ck["step"], time.time() - ck["elapsed"]
@@ -546,7 +647,12 @@ def main(argv=None):
             box = (x0/v["full"]["W"], y0/v["full"]["H"],
                    (x0+cw-1)/v["full"]["W"], (y0+chh-1)/v["full"]["H"]) if fine else (0,0,1,1)
             out = apply_grid(out, grids[vi], box)
-        if a.appearance:
+        if a.appearance and a.exposure_model:
+            av = cam_row(app, vi)[0]
+            log_gain = torch.stack([av[0] + av[1], av[0], av[0] + av[2]])
+            out = out * torch.exp(log_gain) * vignette_gain(vig, K, W, H)
+            app_penalty = a.app_reg * (av[:3] ** 2).sum()
+        elif a.appearance:
             av = cam_row(app, vi)[0]
             out = out * torch.exp(av[:3]) + av[3:]
             app_penalty = a.app_reg * (av ** 2).sum()
@@ -572,6 +678,10 @@ def main(argv=None):
             loss = loss + o_reg * torch.sigmoid(params["opacities"]).mean() + a.scale_reg * torch.exp(params["scales"]).mean()
         if a.flat_reg:                        # flat discs on the surfaces: a blob's thickness smears close / oblique views
             loss = loss + a.flat_reg * torch.exp(params["scales"]).min(dim=1).values.mean()
+        if a.erank_reg and step >= int(a.erank_from * a.iters):
+            seen = (info["radii"] > 0).reshape(len(params["means"]), -1).any(dim=1) if info["radii"].numel() else None
+            sc = params["scales"][seen] if seen is not None and seen.any() else params["scales"]
+            loss = loss + a.erank_reg * erank_penalty(sc)
         if surf is not None:                  # ... lying along the measured surface: thin axis = LiDAR normal
             if surf["idx"] is None or len(surf["idx"]) != len(params["means"]) or step % 500 == 0:
                 dist, nearest = surf["tree"].query(params["means"].detach().cpu().numpy(), workers=-1)
@@ -605,7 +715,11 @@ def main(argv=None):
             m = md > 0.1
             if depth_valid is not None:
                 m = m & depth_valid
-            if m.any():
+            if m.any() and a.depth_loss == "edge-logl1":
+                loss = loss + a.depth_weight * edge_aware_log_l1(rdd, md, gt, m)
+            elif m.any() and a.depth_loss == "logl1":
+                loss = loss + a.depth_weight * log_l1(rdd, md, m)
+            elif m.any():
                 loss = loss + a.depth_weight * ((rdd[m] - md[m]).abs() / md[m]).mean()
         if walls and step >= 3000:
             loss = loss + a.wall_weight * wall_loss()
@@ -625,11 +739,20 @@ def main(argv=None):
                   f" deg, shift median {float(dd[:, 3:].norm(dim=1).median()):.4f}; frozen for the full-resolution windows",
                   flush=True)
         sched.step()
+        if a.sh_decay > 0 and step >= 1000:   # decoupled decay: only view-dependent colour the photos keep asking for stays
+            with torch.no_grad():
+                params["shN"].mul_(1 - a.sh_decay)
         if a.strategy == "mcmc":
             strategy.step_post_backward(params, opts, state, step, info, lr=sched.get_last_lr()[0])
         elif a.strategy in ("default", "budgeted"):
             if a.strategy == "default" and len(params["means"]) >= a.cap:
                 strategy.grow_grad2d = float("inf")
+            if a.revised_opacity:
+                # gsplat's revised split gives each child logit(1 - sqrt(1 - sigmoid(o))): from o = 16.7 the sigmoid
+                # rounds to 1.0 in float32 and the children's opacity to +inf (D ended with 785 splats above 17). gsplat
+                # caps alpha at 0.999 = sigmoid(6.9) when rendering, so holding o at or below 15 changes no pixel.
+                with torch.no_grad():
+                    params["opacities"].data.clamp_(max=15.0)
             strategy.step_post_backward(params, opts, state, step, info, packed=False)
         if a.max_splat_scale > 0:
             with torch.no_grad():
@@ -651,6 +774,14 @@ def main(argv=None):
                 remove(params, opts, state, gone)
                 carved_total += int(gone.sum())
                 print(f"carved {int(gone.sum())} splats in LiDAR-measured free space (total {carved_total})", flush=True)
+        if (a.late_prune_opa > 0 and strategy is not None and step >= int(a.iters * 0.5)
+                and (step + 1) % 1000 == 0):
+            from gsplat.strategy.ops import remove
+            with torch.no_grad():
+                faint = torch.sigmoid(params["opacities"].flatten()) < a.late_prune_opa
+            if faint.any():
+                remove(params, opts, state, faint)
+                print(f"pruned {int(faint.sum())} faint splats (opacity < {a.late_prune_opa})", flush=True)
         if own_ckpt and (step + 1) % a.checkpoint_every == 0 and step + 1 < a.iters:
             ckpt_path.parent.mkdir(parents=True, exist_ok=True)
             # Saving GPU tensors directly raised the allocator peak by 1.2 GB (3.9 -> 5.1 GB, 2.6 M splats, 2026-11-30)
@@ -668,7 +799,7 @@ def main(argv=None):
                 torch.save(cpu({"step": step + 1, "args": {k: v for k, v in vars(a).items() if k != "checkpoint_every"},
                             "names": [v["name"] for v in views], "params": {k: v.detach() for k, v in params.items()},
                             "optimisers": [o.state_dict() for o in every_opt()], "scheduler": sched.state_dict(),
-                            "strategy_state": state, "pose_d": pose_d.detach(), "app": app.detach(),
+                            "strategy_state": state, "pose_d": pose_d.detach(), "app": app.detach(), "vig": vig.detach(),
                             "grids": None if grids is None else grids.detach(), "order": order,
                             "elapsed": time.time() - t0, "python_rng": random.getstate(),
                             "torch_rng": torch.get_rng_state(),
@@ -740,6 +871,19 @@ def main(argv=None):
         shift = dd[:, 3:].norm(dim=1)
         summary["pose_correction"] = {"rot_deg_median": round(float(rot.median()), 3), "rot_deg_max": round(float(rot.max()), 3),
                                       "shift_median": round(float(shift.median()), 4), "shift_max": round(float(shift.max()), 4)}
+    if a.exposure_model:
+        ex = app.detach()[:, :3]
+        summary["exposure_model"] = {"exposure_log_sd": round(float(ex[:, 0].std()), 4),
+                                     "white_balance_log_sd": [round(float(ex[:, 1].std()), 4), round(float(ex[:, 2].std()), 4)],
+                                     "vignetting_rgb_r2_r4_r6": [[round(float(x), 5) for x in row] for row in vig.detach().tolist()]}
+    if a.depth_loss != "rel":
+        summary["depth_loss"] = a.depth_loss
+    if a.erank_reg:
+        summary["erank_reg"] = a.erank_reg
+    if a.sh_decay:
+        summary["sh_decay"] = a.sh_decay
+    if a.revised_opacity:
+        summary["revised_opacity"] = True
     if test:
         agg, per = evaluate(params, test, dev, a.sh_degree, a.eval_pose_steps)
         summary["heldout"] = {"photos": len(test), **agg}

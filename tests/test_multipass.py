@@ -59,3 +59,20 @@ def test_graph_components_counts_only_verified_pairs(tmp_path):
     con.commit()
     con.close()
     assert mp.graph_components(db) == [3, 1, 1]
+
+
+def test_colmap_finds_a_newer_cuda_runtime_before_torchs(tmp_path, monkeypatch):
+    """COLMAP 4.2's ONNX Runtime needs a CUDA >= 12.5 cudart (torch 2.4 ships 12.4: Windows error 127). A runtime
+    unpacked in tools/cuda-runtime-<version>/bin must come before torch/lib on PATH, newest version first."""
+    import os
+
+    from namma.capture import multipass as mp
+    torch_lib = tmp_path / "tools" / "splat-env" / "Lib" / "site-packages" / "torch" / "lib"
+    old, new = tmp_path / "tools" / "cuda-runtime-12.8" / "bin", tmp_path / "tools" / "cuda-runtime-12.9" / "bin"
+    for d in (torch_lib, old, new):
+        d.mkdir(parents=True)
+    monkeypatch.delenv("NAMMA_CUDA_DLL_DIRS", raising=False)
+    monkeypatch.delenv("CUDA_PATH", raising=False)
+    monkeypatch.setenv("PATH", "SYSTEM")
+    mp._colmap_env(root=tmp_path)
+    assert os.environ["PATH"].split(os.pathsep) == [str(new), str(old), str(torch_lib), "SYSTEM"]

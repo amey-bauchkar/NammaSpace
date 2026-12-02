@@ -43,9 +43,14 @@ class SplatError(RuntimeError):
 
 
 def available():
-    """-> (ok, reason): is the splat environment installed?"""
+    """-> (ok, reason): is the splat environment installed, and can it drive this machine's GPU? (An RTX 50 card
+    needs the CUDA 12.8 build: namma.recon.splat_env.)"""
     if not SPLAT_PYTHON.exists():
-        return False, "the splat environment is not installed (see requirements-splat.txt)"
+        return False, "the splat environment is not installed: run python scripts/setup_splat_env.py"
+    from namma.recon import splat_env
+    st = splat_env.status(SPLAT_PYTHON)
+    if not st["ok"] and (st["gpu"] or "does not start" in st["reason"] or "gsplat is missing" in st["reason"]):
+        return False, st["reason"]
     return True, ""
 
 
@@ -774,7 +779,7 @@ def _train_blocks(plan, *, model, work, logs, depth_args, mask_args, iters0, max
         "block_plan": {k_: v_ for k_, v_ in plan.items() if k_ != "blocks"}, "budget": bst})
 
 
-def make_photoreal(project_dir, run_id, *, iters=20000, max_side=1024, cap=RTX_4050_SAFE_CAP, depth_weight=0.1,
+def make_photoreal(project_dir, run_id, *, iters=20000, max_side=1024, cap=None, depth_weight=0.1,
                    timeout_s=3 * 3600, progress=None, cancel_file=None):
     """The recipe chosen by held-out scoring on "New room" (every 8th keyframe kept out of training, 7,000 steps):
     phone poses 22.6 dB -> + pose and per-photo colour correction 24.5 -> COLMAP poses 25.9 (SSIM 0.84); the mesh
@@ -788,6 +793,9 @@ def make_photoreal(project_dir, run_id, *, iters=20000, max_side=1024, cap=RTX_4
     from namma.studio.splat_align import align_splat_to_mesh
 
     progress = progress or (lambda *_: None)
+    if cap is None:                       # RTX_4050_SAFE_CAP on the 6 GB reference card; more on cards with more memory
+        from namma.recon import hardware
+        cap = hardware.splat_cap(RTX_4050_SAFE_CAP)
     ok, why = available()
     if not ok:
         raise SplatError(why)

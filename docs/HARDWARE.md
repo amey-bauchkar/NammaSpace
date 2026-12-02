@@ -36,6 +36,7 @@ variables `NAMMA_<KEY>` (e.g. `NAMMA_GPU=off`, `NAMMA_RAM_RESERVE_GB=4`).
 | `gpu_index`, `vram_reserve_mb`, `min_free_vram_mb` | 0, 768, 1536 | — | — |
 | `max_images` | 300 | 300 | fixed 300 |
 | `max_video_gb` (upload size; streamed to disk) | 4 | 4 | fixed 4 |
+| `splat_cap_scale` (splat budgets) | `auto`: × usable VRAM / the 6 GB reference card's, 1–2× | ×1.0 | fixed (measured on the 6 GB card) |
 
 **There was no hard-coded 4 GB RAM cap in the code.** The "≤ 4 GB" figures in the docs are *measurements* of
 Preview runs on the old laptop, which had only 2.8–2.9 GB free during those runs. What actually limited the
@@ -62,6 +63,19 @@ devices, thread counts and resources it used (`run.json` → `tools`, `resources
 | Multi-view texture blending + gutter fill | Python: CuPy on the GPU (requirements-gpu.txt), else numpy | **yes** with CuPy (TUM sample: 113 s -> 14 s, same texture) |
 | Exposure, model frame, quality, package | Python (numpy / scipy / OpenCV) | no |
 | LiDAR Poisson meshing | Open3D 0.20 (Windows wheels are CPU-only) | no |
+| Photoreal view (Gaussian splat training) | gsplat in `tools/splat-env` (`python scripts/setup_splat_env.py`) | **only** on the GPU; the RTX 50 series needs the CUDA 12.8 build |
+
+**RTX 50 series (Blackwell, e.g. RTX 5050 / 5060 laptops, 8 GB).** COLMAP's CUDA build carries RTX 50 code (built
+with CUDA 13.2), OpenMVS's CUDA build carries portable code the driver compiles for new GPUs (and falls back to the
+CPU), and CuPy is the CUDA 13 build, so these need only a current NVIDIA driver. The splat trainer is different: the
+pinned PyTorch 2.4.1 / CUDA 12.4 build has GPU code only up to the RTX 40 series and stops with "no kernel image is
+available" on an RTX 50 card. `python scripts/setup_splat_env.py` detects this and installs PyTorch 2.7.1 for CUDA
+12.8 with gsplat compiled on the machine (needs the CUDA Toolkit 12.8 / 12.9 and Visual Studio 2022's C++ build
+tools; proven on an HP Omen with an RTX 5060, HP_OMEN_RECONSTRUCTION_AND_FIDELITY_REPORT.md). The Studio refuses a
+splat job whose environment cannot drive the GPU, naming the fix, and `python scripts/hw_diag.py --splat-smoke`
+proves the GPU path. With 8 GB the splat budgets are 1.37× the 6 GB numbers (600,000 → 820,000; the dense LiDAR
+recipe's 2,000,000 → 2,740,000): same headroom, more detail, proportionally longer training. RAM limits and thread
+counts already follow the machine (a 24 GB laptop plans for 19.2 GB).
 
 The GPU is used only when **all** hold: a CUDA build is installed (`python scripts/setup_tools.py --cuda`), the
 binary itself reports CUDA (COLMAP's help banner says "with CUDA"; the OpenMVS binary lists `--cuda-device`), the

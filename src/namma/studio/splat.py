@@ -18,6 +18,7 @@ import numpy as np
 
 from namma.core.jsonio import load_strict, write_json
 
+from namma.recon import hardware
 # Re-export the baseline constants and functions for seamless compatibility
 from namma.studio.splat_baseline import (
     MIN_SPLAT_OPACITY,
@@ -235,7 +236,7 @@ def make_photoreal_from_recon(project_dir, run_id, *, iters=None, max_side=1024,
 
     n_photos = len(list(img_dir.glob("*.jpg")))
     train_iters = iters or 15000
-    train_cap = cap or 300000
+    train_cap = cap or hardware.splat_cap(300_000)       # measured on the 6 GB reference card, scaled to this GPU
 
     label = f"Training photoreal splat ({n_photos} photos, {train_iters} steps)"
     progress(label, 0.05)
@@ -390,7 +391,7 @@ def make_photoreal(project_dir, run_id, *, iters=None, max_side=1024, cap=None, 
         from namma.studio import splat_lidar
         progress("Photoreal profile: POLYCAM LIDAR (camera poses and depth from the scan)", 0.01)
         res = splat_lidar.make_photoreal(project_dir, run_id, iters=iters or 30000, max_side=max_side,
-                                         cap=cap or 600_000, timeout_s=timeout_s, progress=progress,
+                                         cap=cap or hardware.splat_cap(600_000), timeout_s=timeout_s, progress=progress,
                                          cancel_file=cancel_file)
         tex_json = Path(project_dir) / "runs" / run_id / "60_texture" / "splat.json"
         data = load_strict(tex_json)

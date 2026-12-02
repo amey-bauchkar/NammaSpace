@@ -210,13 +210,16 @@ def propose_pairs(passes, names):
     return [(names[a], names[b]) for a, b in sorted(pairs)]
 
 
-def _colmap_env():
+def _colmap_env(root=None):
     """COLMAP's ONNX models need the CUDA / cuDNN DLLs on PATH: NAMMA_CUDA_DLL_DIRS (os.pathsep separated), else the
-    installed CUDA toolkit's bin and the splat environment's torch/lib (cuDNN), when they exist."""
+    installed CUDA toolkit's bin, a CUDA runtime unpacked in tools/cuda-runtime-<version>/bin and the splat
+    environment's torch/lib (cuDNN, cuBLAS), when they exist. COLMAP 4.2's ONNX Runtime needs a CUDA >= 12.5 runtime
+    (cudaLibraryLoadData ...); torch 2.4's cudart64_12.dll is 12.4 and fails with Windows error 127."""
     extra = os.environ.get("NAMMA_CUDA_DLL_DIRS")
     if not extra:
-        root = Path(__file__).resolve().parents[3]
+        root = Path(root) if root else Path(__file__).resolve().parents[3]
         found = [Path(os.environ["CUDA_PATH"]) / "bin"] if os.environ.get("CUDA_PATH") else []
+        found += sorted((root / "tools").glob("cuda-runtime-*/bin"), reverse=True)
         found.append(root / "tools" / "splat-env" / "Lib" / "site-packages" / "torch" / "lib")
         extra = os.pathsep.join(str(p) for p in found if p.is_dir())
     if extra and extra not in os.environ["PATH"]:

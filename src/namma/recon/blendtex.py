@@ -14,9 +14,11 @@ calibration (made on the smaller working copies) is rescaled, EXIF orientation a
 at a time so memory stays bounded.
 
 Device: with CuPy installed (requirements-gpu.txt) and a usable NVIDIA GPU (namma.recon.hardware), the per-photo
-projection / visibility / weighting runs on the GPU (_blend_views_gpu, same formulas in float32, texels in batches so
-VRAM stays bounded); otherwise, or if the GPU path fails, the original CPU loop runs unchanged. The device used is
-returned in the stats ("device").
+projection / visibility / weighting runs on the GPU (_blend_views_gpu, same formulas in float32). VRAM is bounded: the
+texels are processed in chunks sized from the VRAM that is free now (plan_gpu_chunks), so a 4 GB card handles atlases
+of any size. The gutter fill runs on the CPU (the GPU version needed > 2 GB of VRAM for no gain). Nothing falls back
+silently: the stats carry "device", "gpu_unavailable" (why the GPU was not tried), "gpu_fallback" (why it failed) and
+"gpu_peak_mb"; with gpu=on (NAMMA_GPU=on) an unusable GPU raises instead of using the CPU.
 """
 import io
 from pathlib import Path
@@ -239,13 +241,22 @@ def blend_texture_glb(src, dst, views, *, power=4, depth_tol=0.015, edge_frac=0.
         wsum = np.zeros(len(yy), np.float32)
         max_cos = np.zeros(len(yy), np.float32)
         log(f"atlas {t}: {W}x{H}, {len(yy) / 1e6:.1f} M texels")
-        gpu = _gpu_blend_ok()
-        if gpu:
+        gpu, why = _gpu_blend_status()
+        if not gpu:
+            stats["gpu_unavailable"] = why
+            if _gpu_required():
+                raise RuntimeError(f"GPU texture blending is required (gpu=on) but unusable: {why}")
+            log(f"  blending on the CPU: {why}")
+        else:
             try:
-                acc, wsum, max_cos, n_used = _blend_views_gpu(X, N, allP, views, power=power, depth_tol=depth_tol,
-                                                             edge_frac=edge_frac, zbuf_px=zbuf_px, log=log, label=f"atlas {t}")
+                acc, wsum, max_cos, n_used, peak = _blend_views_gpu(X, N, allP, views, power=power, depth_tol=depth_tol,
+                                                                    edge_frac=edge_frac, zbuf_px=zbuf_px, log=log,
+                                                                    label=f"atlas {t}")
                 stats["device"] = "gpu"
-            except Exception as e:                     # noqa: BLE001 - any CUDA / memory problem: CPU path below
+                stats["gpu_peak_mb"] = max(stats.get("gpu_peak_mb", 0), peak)
+            except Exception as e:                     # noqa: BLE001 - any CUDA / memory problem
+                if _gpu_required():
+                    raise
                 log(f"  GPU blend failed ({e.__class__.__name__}: {e}); blending on the CPU")
                 stats["gpu_fallback"] = f"{e.__class__.__name__}: {e}"[:300]
                 gpu = False
@@ -350,27 +361,11 @@ def blend_texture_glb(src, dst, views, *, power=4, depth_tol=0.015, edge_frac=0.
         del X, N, col
 
         if surface_mask_np.any():
-            inpainted = False
-            if gpu:
-                try:
-                    import cupy as cp
-                    from cupyx.scipy import ndimage as cnd
-                    surf_gpu = cp.asarray(surface_mask_np)
-                    _, ind = cnd.distance_transform_edt(~surf_gpu, return_distances=True, return_indices=True)
-                    out_gpu = cp.asarray(out)
-                    unseen = ~surf_gpu
-                    out_gpu[unseen] = out_gpu[ind[0][unseen], ind[1][unseen]]
-                    out = cp.asnumpy(out_gpu)
-                    del surf_gpu, ind, out_gpu
-                    cp.get_default_memory_pool().free_all_blocks()
-                    inpainted = True
-                except Exception as e:                 # noqa: BLE001 - CPU fallback
-                    log(f"  GPU inpaint fallback to CPU ({e.__class__.__name__}: {e})")
-            if not inpainted:
-                _, (iy, ix) = ndimage.distance_transform_edt(~surface_mask_np, return_indices=True)
-                unseen = ~surface_mask_np
-                out[unseen] = out[iy[unseen], ix[unseen]]
-                del iy, ix
+            # nearest-surface-texel fill on the CPU: cupyx's EDT needs > 2 GB of VRAM at 8192^2 and was not faster
+            _, (iy, ix) = ndimage.distance_transform_edt(~surface_mask_np, return_indices=True)
+            unseen = ~surface_mask_np
+            out[unseen] = out[iy[unseen], ix[unseen]]
+            del iy, ix
         del surface_mask_np
 
         bio = io.BytesIO()
@@ -466,24 +461,93 @@ def blend_points(X, N, views, mesh_vertices, *, power=4, depth_tol=0.015, edge_f
 
 
 # --------------------------------------------------------------------------------------------- GPU (CuPy)
-def _gpu_blend_ok():
-    """CuPy importable and the configured / detected NVIDIA GPU usable (namma.recon.hardware)."""
+RESIDENT_BYTES_PER_TEXEL = 44        # X, N (3 x f32 each), acc (3 x f32), wsum, max_cos
+BATCH_BYTES_PER_TEXEL = 200          # temporaries of one batch (projection, weights, bilinear taps, index arrays)
+GPU_HEADROOM_MB = 384                # left to the display driver / other programs on top of the configured reserve
+
+
+def _gpu_required():
     try:
-        import cupy  # noqa: F401
         from namma.recon import hardware
-        return hardware.gpu_decision(need_mb=1024)[0]
-    except Exception:                                  # noqa: BLE001 - no CuPy, no driver: CPU
+        return hardware.resources().gpu == "on"
+    except Exception:                                  # noqa: BLE001
         return False
 
 
-def _blend_views_gpu(X, N, allP, views, *, power, depth_tol, edge_frac, zbuf_px, log, label, batch=4_000_000):
-    """Same weighted mean as the CPU loop, on the GPU. -> (acc float32 (n,3), wsum float32 (n,), max_cos float32 (n,), photos used).
-    The next photo is decoded on a CPU thread while the GPU works on the current one."""
+def _gpu_blend_status():
+    """(usable, reason). CuPy importable, a CUDA device answering, and the configured / detected NVIDIA GPU usable
+    (namma.recon.hardware). The reason says why not, so CPU use is never unexplained."""
+    try:
+        import cupy as cp
+    except Exception as e:                             # noqa: BLE001
+        return False, f"CuPy not importable ({e.__class__.__name__}: {e}); pip install -r requirements-gpu.txt"
+    try:
+        from namma.recon import hardware
+        ok, why = hardware.gpu_decision(need_mb=1024)
+        if not ok:
+            return False, why
+        cp.zeros(1, cp.float32).sum().item()           # a real kernel launch: a driver / CUDA runtime mismatch shows here
+        return True, why
+    except Exception as e:                             # noqa: BLE001
+        return False, f"CUDA unusable ({e.__class__.__name__}: {e})"
+
+
+def _gpu_blend_ok():
+    return _gpu_blend_status()[0]
+
+
+def plan_gpu_chunks(n, free_bytes, extra_bytes, min_batch=250_000, max_batch=4_000_000):
+    """-> (chunk, batch): texels resident on the GPU at once and texels per projection batch, from the VRAM free now.
+    `extra_bytes` = what does not scale with texels (occluder points, one photo, z-buffer). Pure, unit-testable."""
+    budget = max(0, free_bytes - extra_bytes)
+    batch = int(min(max_batch, max(min_batch, budget // 4 // BATCH_BYTES_PER_TEXEL)))
+    chunk = int((budget - batch * BATCH_BYTES_PER_TEXEL) // RESIDENT_BYTES_PER_TEXEL)
+    return int(min(n, max(min_batch, chunk))), batch
+
+
+def _blend_views_gpu(X, N, allP, views, *, power, depth_tol, edge_frac, zbuf_px, log, label):
+    """Same weighted mean as the CPU loop, on the GPU, in VRAM-bounded chunks.
+    -> (acc (n,3), wsum (n,), max_cos (n,), photos used, peak device MB). Photos are decoded on a CPU thread while the
+    GPU works; with more than one chunk they are decoded again per chunk (bounded RAM over speed)."""
+    import cupy as cp
+
+    from namma.recon import hardware
+    n = len(X)
+    biggest = max((v["cam"]["width"] * v["cam"]["height"] for v in views), default=0) * 4 * 3 * 4  # f32 RGB, up to 4x
+    extra = len(allP) * 12 + biggest + 64 * 2**20
+    pool = cp.get_default_memory_pool()
+    pool.free_all_blocks()
+    free = cp.cuda.runtime.memGetInfo()[0]
+    budget = free - (hardware.resources().vram_reserve_mb + GPU_HEADROOM_MB) * 2**20
+    chunk, batch = plan_gpu_chunks(n, max(budget, 256 * 2**20), extra)
+    acc = np.zeros((n, 3), np.float32)
+    wsum = np.zeros(n, np.float32)
+    max_cos = np.zeros(n, np.float32)
+    peak = 0
+    used = 0
+    n_chunks = -(-n // chunk)
+    if n_chunks > 1:
+        log(f"  {label}: {n / 1e6:.1f} M texels in {n_chunks} GPU chunks of {chunk / 1e6:.1f} M "
+            f"(VRAM budget {budget / 2**20:.0f} MB)")
+    for c0 in range(0, n, chunk):
+        c1 = min(n, c0 + chunk)
+        a, w, m, used, pk = _blend_chunk_gpu(X[c0:c1], N[c0:c1], allP, views, power=power, depth_tol=depth_tol,
+                                             edge_frac=edge_frac, zbuf_px=zbuf_px, log=log, label=label, batch=batch)
+        acc[c0:c1], wsum[c0:c1], max_cos[c0:c1] = a, w, m
+        peak = max(peak, pk)
+    return acc, wsum, max_cos, used, peak
+
+
+def _blend_chunk_gpu(X, N, allP, views, *, power, depth_tol, edge_frac, zbuf_px, log, label, batch):
     import queue
     import threading
 
     import cupy as cp
     from cupyx.scipy import ndimage as cnd
+    pool = cp.get_default_memory_pool()
+    pool.free_all_blocks()
+    base_free = cp.cuda.runtime.memGetInfo()[0]
+    peak = 0
     n = len(X)
     Xg = cp.asarray(X, cp.float32)
     Ng = cp.asarray(N, cp.float32)
@@ -492,73 +556,94 @@ def _blend_views_gpu(X, N, allP, views, *, power, depth_tol, edge_frac, zbuf_px,
     wsum = cp.zeros(n, cp.float32)
     max_cos = cp.zeros(n, cp.float32)
     q = queue.Queue(maxsize=2)
+    stop = threading.Event()
 
     def producer():
-        for item in _views_iter(views):
-            q.put(item)
-        q.put(None)
+        try:
+            for item in _views_iter(views):
+                while not stop.is_set():
+                    try:
+                        q.put(item, timeout=0.5)
+                        break
+                    except queue.Full:
+                        pass
+                if stop.is_set():
+                    return
+        finally:
+            while True:
+                try:
+                    q.put(None, timeout=0.5)
+                    return
+                except queue.Full:
+                    if stop.is_set():
+                        return
     threading.Thread(target=producer, daemon=True).start()
     used = 0
-    while True:
-        item = q.get()
-        if item is None:
-            break
-        v, img_np, k = item
-        used += 1
-        Hi, Wi = img_np.shape[:2]
-        fx, fy, cx, cy, k1, k2, p1, p2 = (float(x) for x in _camera(v["cam"], k))
-        R = cp.asarray(v["R"], cp.float32)
-        tv = cp.asarray(v["t"], cp.float32)
-        C = cp.asarray(v["C"], cp.float32)
-        gain = cp.asarray(np.asarray(v["gain"], np.float32) / 255.0)
-        img = cp.asarray(img_np, cp.float32)
+    try:
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            v, img_np, k = item
+            used += 1
+            Hi, Wi = img_np.shape[:2]
+            fx, fy, cx, cy, k1, k2, p1, p2 = (float(x) for x in _camera(v["cam"], k))
+            R = cp.asarray(v["R"], cp.float32)
+            tv = cp.asarray(v["t"], cp.float32)
+            C = cp.asarray(v["C"], cp.float32)
+            gain = cp.asarray(np.asarray(v["gain"], np.float32) / 255.0)
+            img = cp.asarray(img_np, cp.float32)
 
-        def project(Q):
-            Xc = Q @ R.T + tv
-            z = Xc[:, 2]
-            zs = cp.where(z > 1e-6, z, 1.0)
-            x, y = Xc[:, 0] / zs, Xc[:, 1] / zs
-            r2 = x * x + y * y
-            rad = 1 + k1 * r2 + k2 * r2 * r2
-            xd = x * rad + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
-            yd = y * rad + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
-            return fx * xd + cx, fy * yd + cy, z
-        zsc = zbuf_px / max(Wi, Hi)
-        u, w, z = project(Pg)
-        ok = (z > 1e-6) & (u >= 0) & (u < Wi) & (w >= 0) & (w < Hi)
-        zb = cp.full((int(Hi * zsc) + 1, int(Wi * zsc) + 1), cp.inf, cp.float32)
-        cp.minimum.at(zb, ((w[ok] * zsc).astype(cp.int32), (u[ok] * zsc).astype(cp.int32)), z[ok])
-        zb = cnd.minimum_filter(zb, size=ZBUF_FILTER)
-        margin = edge_frac * min(Wi, Hi)
-        for s0 in range(0, n, batch):
-            sl = slice(s0, min(n, s0 + batch))
-            Xb = Xg[sl]
-            u, w, z = project(Xb)
-            ok = (z > 1e-6) & (u >= 0) & (u < Wi - 1) & (w >= 0) & (w < Hi - 1)
-            idx = cp.nonzero(ok)[0]
-            if not len(idx):
-                continue
-            idx = idx[z[idx] <= zb[(w[idx] * zsc).astype(cp.int32), (u[idx] * zsc).astype(cp.int32)] * (1 + depth_tol)]
-            if not len(idx):
-                continue
-            ray = Xb[idx] - C
-            dist = cp.linalg.norm(ray, axis=1) + 1e-9
-            cos = cp.abs((ray * Ng[sl][idx]).sum(1)) / dist
-            uu, ww = u[idx], w[idx]
-            edge = cp.clip(cp.minimum(cp.minimum(uu, ww), cp.minimum(Wi - 1 - uu, Hi - 1 - ww)) / margin, 0, 1)
-            cos_fade = cp.clip((cos - COS_MAX_ANGLE) / (COS_FADE_ANGLE - COS_MAX_ANGLE), 0.0, 1.0)
-            wt = (cos ** power) / (dist * dist) * edge * cos_fade
-            u0, w0 = cp.floor(uu).astype(cp.int32), cp.floor(ww).astype(cp.int32)
-            fu, fw = (uu - u0)[:, None], (ww - w0)[:, None]
-            c = (img[w0, u0] * (1 - fu) * (1 - fw) + img[w0, u0 + 1] * fu * (1 - fw)
-                 + img[w0 + 1, u0] * (1 - fu) * fw + img[w0 + 1, u0 + 1] * fu * fw) * gain
-            gidx = idx + s0
-            acc[gidx] += c * wt[:, None]                 # idx unique within a view: plain fancy-index add is exact
-            wsum[gidx] += wt
-            cp.maximum.at(max_cos, gidx, cos)
-        if used % 25 == 0:
-            log(f"  {label}: {used}/{len(views)} photos blended")
-    out = cp.asnumpy(acc), cp.asnumpy(wsum), cp.asnumpy(max_cos), used
+            def project(Q):
+                Xc = Q @ R.T + tv
+                z = Xc[:, 2]
+                zs = cp.where(z > 1e-6, z, 1.0)
+                x, y = Xc[:, 0] / zs, Xc[:, 1] / zs
+                r2 = x * x + y * y
+                rad = 1 + k1 * r2 + k2 * r2 * r2
+                xd = x * rad + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
+                yd = y * rad + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
+                return fx * xd + cx, fy * yd + cy, z
+            zsc = zbuf_px / max(Wi, Hi)
+            u, w, z = project(Pg)
+            ok = (z > 1e-6) & (u >= 0) & (u < Wi) & (w >= 0) & (w < Hi)
+            zb = cp.full((int(Hi * zsc) + 1, int(Wi * zsc) + 1), cp.inf, cp.float32)
+            cp.minimum.at(zb, ((w[ok] * zsc).astype(cp.int32), (u[ok] * zsc).astype(cp.int32)), z[ok])
+            zb = cnd.minimum_filter(zb, size=ZBUF_FILTER)
+            del u, w, z, ok
+            margin = edge_frac * min(Wi, Hi)
+            for s0 in range(0, n, batch):
+                sl = slice(s0, min(n, s0 + batch))
+                Xb = Xg[sl]
+                u, w, z = project(Xb)
+                ok = (z > 1e-6) & (u >= 0) & (u < Wi - 1) & (w >= 0) & (w < Hi - 1)
+                idx = cp.nonzero(ok)[0]
+                if not len(idx):
+                    continue
+                idx = idx[z[idx] <= zb[(w[idx] * zsc).astype(cp.int32), (u[idx] * zsc).astype(cp.int32)] * (1 + depth_tol)]
+                if not len(idx):
+                    continue
+                ray = Xb[idx] - C
+                dist = cp.linalg.norm(ray, axis=1) + 1e-9
+                cos = cp.abs((ray * Ng[sl][idx]).sum(1)) / dist
+                uu, ww = u[idx], w[idx]
+                edge = cp.clip(cp.minimum(cp.minimum(uu, ww), cp.minimum(Wi - 1 - uu, Hi - 1 - ww)) / margin, 0, 1)
+                cos_fade = cp.clip((cos - COS_MAX_ANGLE) / (COS_FADE_ANGLE - COS_MAX_ANGLE), 0.0, 1.0)
+                wt = (cos ** power) / (dist * dist) * edge * cos_fade
+                u0, w0 = cp.floor(uu).astype(cp.int32), cp.floor(ww).astype(cp.int32)
+                fu, fw = (uu - u0)[:, None], (ww - w0)[:, None]
+                c = (img[w0, u0] * (1 - fu) * (1 - fw) + img[w0, u0 + 1] * fu * (1 - fw)
+                     + img[w0 + 1, u0] * (1 - fu) * fw + img[w0 + 1, u0 + 1] * fu * fw) * gain
+                gidx = idx + s0
+                acc[gidx] += c * wt[:, None]             # idx unique within a view: plain fancy-index add is exact
+                wsum[gidx] += wt
+                cp.maximum.at(max_cos, gidx, cos)
+            peak = max(peak, (base_free - cp.cuda.runtime.memGetInfo()[0]) // 2**20)
+            if used % 25 == 0:
+                log(f"  {label}: {used}/{len(views)} photos blended")
+    finally:
+        stop.set()
+    out = cp.asnumpy(acc), cp.asnumpy(wsum), cp.asnumpy(max_cos), used, int(peak)
     del Xg, Ng, Pg, acc, wsum, max_cos
-    cp.get_default_memory_pool().free_all_blocks()
+    pool.free_all_blocks()
     return out
